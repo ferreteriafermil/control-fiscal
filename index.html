@@ -100,7 +100,7 @@ td .nota{color:var(--gris);font-style:italic;font-size:12px}
 .drop{border:2.5px dashed var(--medio);border-radius:14px;background:#fff;padding:34px 20px;text-align:center;cursor:pointer}
 .drop.sobre{background:var(--claro);border-color:var(--verde)}
 .drop b{font-size:17px;color:var(--verde);display:block;margin-bottom:6px}
-.res{width:100%}
+.res{width:100%}.res td.cas{color:var(--gris);font-size:11.5px;width:52px}.res tr.s td.cas,.res tr.g td.cas{color:inherit}
 .res td{padding:8px 10px}.res tr.s td{background:var(--claro);font-weight:bold;color:var(--verde)}.res tr.g td{background:var(--ama);font-weight:bold;font-size:15px}
 .login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:linear-gradient(160deg,#fff 0%,var(--claro) 100%)}
 .login .caja{background:#fff;border-radius:16px;box-shadow:0 12px 40px rgba(0,60,0,.15);max-width:520px;width:100%;overflow:hidden;border-bottom:6px solid var(--ama)}
@@ -281,7 +281,10 @@ function _resumenIVA(S, e, P, ap) {
   const v = { total: suma(LV, 'total'), exento: suma(LV, 'exento'), baseC: suma(LV, 'baseC'), ivaC: suma(LV, 'ivaC'), baseN: suma(LV, 'baseN'), ivaN: suma(LV, 'ivaN'), igtf: suma(LV, 'igtf'),
     nZ: LV.filter((x) => x.tipo === 'Z').length, nFac: LV.filter((x) => x.tipo === 'FAC').length, nNC: LV.filter((x) => x.tipo === 'NC' || x.tipo === 'NCZ').length, nND: LV.filter((x) => x.tipo === 'ND').length };
   v.base = r2(v.baseC + v.baseN);
+  const red = (L, kb) => r2(L.filter((x) => x.alic === 8).reduce((t, x) => t + kb(x), 0));
+  v.base8 = red(LV, (x) => x.baseC + x.baseN); v.iva8 = red(LV, (x) => x.ivaC + x.ivaN); v.baseG = r2(v.base - v.base8); v.ivaG = r2(v.ivaC + v.ivaN - v.iva8);
   const c = { total: suma(LC, 'total'), exento: suma(LC, 'exento'), base: suma(LC, 'base'), iva: suma(LC, 'iva'), ret: suma(LC, 'ret'), n: LC.length };
+  c.base8 = red(LC, (x) => x.base); c.iva8 = red(LC, (x) => x.iva); c.baseG = r2(c.base - c.base8); c.ivaG = r2(c.iva - c.iva8);
   const debito = r2(v.ivaC + v.ivaN), credito = c.iva;
   const retPeriodo = suma(rs, 'monto');
   const bruto = r2(debito - credito - ap.exc);
@@ -297,6 +300,45 @@ function resumenMes(S, e, per) {
   const sum = (f) => r2(ps.reduce((x, r) => x + f(r), 0));
   return { per, periodos: ps, especial: ps.length > 1, ventasBase: sum((r) => r.ventas.base), ventasExento: sum((r) => r.ventas.exento), ventasTotal: sum((r) => r.ventas.total), comprasBase: sum((r) => r.compras.base), comprasExento: sum((r) => r.compras.exento), comprasTotal: sum((r) => r.compras.total),
     debito: sum((r) => r.debito), credito: sum((r) => r.credito), excAnt: a.excAnt, retAnt: a.retAnt, retPeriodo: sum((r) => r.retPeriodo), retAplic: sum((r) => r.retAplic), pagar: sum((r) => r.pagar), excSig: u.excSig, retSig: u.retSig, retPracticadas: sum((r) => r.retPracticadas), igtf: sum((r) => r.igtf), nZ: sum((r) => r.ventas.nZ), nCompras: sum((r) => r.compras.n) };
+}
+
+/* ───────── Calendario SENIAT y estado de las declaraciones ───────── */
+const digitoRif = (e) => String(e.rif || '').replace(/\D/g, '').slice(-1);
+const getCfg = (S, id) => (S.config && S.config.get ? S.config.get(id) : null);
+const getPer = (S, e, P) => (S.periodos && S.periodos.get ? S.periodos.get(e.id + '_' + P.pk) : null) || {};
+// Fecha límite para declarar un período: la cargada del calendario; para ordinarios, por defecto el día 15 del mes siguiente
+function fechaLimite(S, e, P) {
+  const cal = getCfg(S, 'cal_' + P.per.slice(0, 4)); const f = cal && cal.fechas && cal.fechas[digitoRif(e) + '_' + (P.q ? 'E' : 'O') + '_' + P.pk];
+  if (f) return { fecha: f, origen: 'calendario' };
+  if (!P.q) return { fecha: addMes(P.per, 1) + '-15', origen: 'defecto' };
+  return { fecha: null, origen: 'falta' };
+}
+function alertasCalendario(S, e, per, hoy = hoyISO()) {
+  const A = [];
+  for (const m of [addMes(per, -1), per]) for (const P of periodosDe(e, m)) {
+    if (P.hasta >= hoy) continue; const dp = getPer(S, e, P); if (dp.declarado) continue;
+    if (m < (e.inicio || '2000-01')) continue; const r = resumenIVA(S, e, P);
+    const L = fechaLimite(S, e, P); const que = P.q ? 'IVA, retenciones e IGTF' : 'IVA';
+    if (!L.fecha) { A.push({ sev: 'media', titulo: `${P.nombre}: falta la fecha límite del calendario SENIAT`, detalle: 'Cárguela en Calendario SENIAT para que el sistema avise antes del vencimiento. Depende del último dígito del RIF (' + digitoRif(e) + ').', vista: 'calendario', emp: e.id }); continue; }
+    const d = diffDays(hoy, L.fecha);
+    if (d < 0) A.push({ sev: 'alta', titulo: `${P.nombre}: declaración de ${que} VENCIDA hace ${-d} día(s)`, detalle: `La fecha límite era el ${fechaVE(L.fecha)}. Declare de inmediato para reducir la multa y los intereses, y registre la declaración en Calendario SENIAT. Si ya se declaró, márquela como declarada.`, vista: 'calendario', emp: e.id });
+    else if (d <= 10) A.push({ sev: d <= 5 ? 'alta' : 'media', titulo: `${P.nombre}: ${d === 0 ? 'HOY vence' : 'faltan ' + d + ' día(s) para'} la declaración de ${que}`, detalle: `Fecha límite: ${fechaVE(L.fecha)}${L.origen === 'defecto' ? ' (día 15 por defecto; confirme con el calendario)' : ''}. Monto estimado de IVA: Bs ${money(r.pagar)}. Revise las alertas pendientes antes de declarar.`, vista: 'calendario', emp: e.id });
+  }
+  return A;
+}
+
+/* ───────── Estado de resultados gerencial ───────── */
+const GASTOS = [['NOMINA', 'Nómina y cargas sociales'], ['ALQUILER', 'Alquiler'], ['SERVICIOS', 'Servicios (luz, agua, teléfono, internet)'], ['COMISION', 'Comisiones bancarias'], ['IMPUESTOS', 'Impuestos municipales y otros tributos'], ['MANTENIMIENTO', 'Mantenimiento y reparaciones'], ['GASTO', 'Otros gastos']];
+function estadoResultados(S, e, per) {
+  const m = resumenMes(S, e, per); const d = (S.periodos.get && S.periodos.get('er_' + e.id + '_' + per)) || {}; const ant = (S.periodos.get && S.periodos.get('er_' + e.id + '_' + addMes(per, -1))) || {};
+  const mov = lista(S.banco).filter((x) => x.emp === e.id && x.per === per);
+  const ventas = r2(m.ventasBase + m.ventasExento), compras = r2(m.comprasBase + m.comprasExento);
+  const invIni = d.invIni !== undefined && d.invIni !== null ? n0(d.invIni) : n0(ant.invFin), invFin = n0(d.invFin);
+  const costo = r2(invIni + compras - invFin), bruta = r2(ventas + n0(d.otrosIng) - costo);
+  const gastos = GASTOS.map(([k, l]) => { const banco = r2(mov.filter((x) => x.cat === k).reduce((a, x) => a + n0(x.debito), 0)), manual = n0((d.gastos || {})[k]); return { k, l, banco, manual, total: r2(banco + manual) }; });
+  const totalGastos = r2(gastos.reduce((a, g) => a + g.total, 0)), neta = r2(bruta - totalGastos);
+  const faltan = []; if (d.invFin === undefined || d.invFin === null) faltan.push('el inventario final del mes'); if (d.invIni === undefined && ant.invFin === undefined) faltan.push('el inventario inicial'); if (!mov.length) faltan.push('el estado de cuenta del mes (para tomar los gastos pagados por banco)'); else if (mov.some((x) => x.debito && !x.cat)) faltan.push(`clasificar ${mov.filter((x) => x.debito && !x.cat).length} salida(s) del banco`);
+  return { ventas, otrosIng: n0(d.otrosIng), compras, invIni, invFin, costo, bruta, gastos, totalGastos, neta, margenBruto: ventas ? r2(bruta / ventas * 100) : null, margenNeto: ventas ? r2(neta / ventas * 100) : null, faltan, doc: d };
 }
 
 /* ───────── Correlativos de Reportes Z ───────── */
@@ -380,6 +422,7 @@ function alertas(S, e, per, hoy = hoyISO()) {
   // Pagos a proveedores
   const pend = lista(S.compras).filter((d) => d.emp === e.id && d.tipo === 'FAC' && (d.pago || 'PENDIENTE') === 'PENDIENTE' && d.fecha && diffDays(d.fecha, hoy) > 30 && d.per >= addMes(per, -2) && d.per <= per);
   if (pend.length) add('info', `${pend.length} factura(s) de compra con más de 30 días sin pago registrado`, 'Total Bs ' + money(pend.reduce((a, d) => a + n0(d.exento) + n0(d.base) + n0(d.iva) - n0(d.retMonto), 0)) + '. Marque el pago o concílielo con el estado de cuenta en Bancos.', 'compras');
+  A.push(...alertasCalendario(S, e, per, hoy));
   const ord = { alta: 0, media: 1, info: 2 };
   return A.sort((a, b) => ord[a.sev] - ord[b.sev]);
 }
@@ -633,7 +676,7 @@ function leerLibroCompras(filas) {
   return { docs };
 }
 
-if (typeof module !== 'undefined') module.exports = { leerLibroCompras, limpiarMemo, r2, num, n0, aISO, fechaVE, normRif, money, addMes, finMes, EMPRESAS_INI, condEn, esEspecial, periodosDe, periodoPrevio, libroVentas, libroCompras, resumenIVA, resumenMes, saldoApertura, proximoZ, controlZ, alertas, analisisEscrito, leerZ, leerDocumento, leerEstadoCuenta, candidatosPago, nombreMes, suma };
+if (typeof module !== 'undefined') module.exports = { fechaLimite, alertasCalendario, estadoResultados, leerLibroCompras, limpiarMemo, r2, num, n0, aISO, fechaVE, normRif, money, addMes, finMes, EMPRESAS_INI, condEn, esEspecial, periodosDe, periodoPrevio, libroVentas, libroCompras, resumenIVA, resumenMes, saldoApertura, proximoZ, controlZ, alertas, analisisEscrito, leerZ, leerDocumento, leerEstadoCuenta, candidatosPago, nombreMes, suma };
 
 /* ============================================================
    INTERFAZ — almacenamiento, sesión, formularios
@@ -641,7 +684,7 @@ if (typeof module !== 'undefined') module.exports = { leerLibroCompras, limpiarM
 // Al subir el sistema a internet se pega aquí la configuración de Firebase. Con null funciona en MODO DE PRUEBA (datos solo en este navegador).
 const FB_CONFIG = { apiKey: "AIzaSyBwQlWtk23peLfFouSLxJV4HNsZOdhJGk4", authDomain: "control-fiscal-fermil-8cf33.firebaseapp.com", projectId: "control-fiscal-fermil-8cf33", storageBucket: "control-fiscal-fermil-8cf33.firebasestorage.app", messagingSenderId: "966112462370", appId: "1:966112462370:web:8127372660dd828270ec7b" };
 const ADMINS = ['administracionfermil@gmail.com'];
-const VERSION = '1.0';
+const VERSION = '1.1';
 
 const S = { empresas: new Map(), ventas: new Map(), compras: new Map(), ret: new Map(), banco: new Map(), periodos: new Map(), config: new Map() };
 const COLS_PER = ['ventas', 'compras', 'ret', 'banco'];
@@ -758,18 +801,18 @@ function leerForm() {
 function pintarForm(salvo) { for (const c of FORM.campos) { if (!c.k || c.k === salvo) continue; const el = $('#f_' + c.k); if (!el) continue; if (c.t === 'chk') el.checked = !!FORM.v[c.k]; else if (c.t === 'num') { const t = bs(FORM.v[c.k] || 0); if (document.activeElement !== el) el.value = FORM.v[c.k] === '' || FORM.v[c.k] === null || FORM.v[c.k] === undefined ? '' : t; } else if (document.activeElement !== el) el.value = FORM.v[c.k] ?? ''; } }
 function abrirForm({ titulo, campos, v, alCambiar, alGuardar, aviso = '', img = null, guardar = 'Guardar', eliminar = null }) {
   Object.assign(FORM, { campos, v: { ...v }, alCambiar, alGuardar });
-  const cuerpoForm = `<div id="favisos">${aviso}</div><div class="form">${campos.map((c) => htmlCampo(c, FORM.v)).join('')}</div><div class="err" id="ferr" role="alert"></div>`;
+  const cuerpoForm = `<div id="favisos">${aviso}</div><div class="form">${campos.map((c) => htmlCampo(c, FORM.v)).join('')}</div>`;
   modal(titulo, img ? `<div class="lect"><div class="img"><img src="${img}" alt="Imagen del soporte cargado"></div><div>${cuerpoForm}</div></div>` : cuerpoForm,
-    `${eliminar ? '<button class="btn rojo" id="fdel" style="margin-right:auto">Eliminar</button>' : ''}<button class="btn sec" data-a="cerrar">Cancelar</button><button class="btn" id="fok">${esc(guardar)}</button>`, !!img);
+    `<div class="err" id="ferr" role="alert" style="flex-basis:100%;text-align:right;font-weight:bold;min-height:0"></div>${eliminar ? '<button class="btn rojo" id="fdel" style="margin-right:auto">Eliminar</button>' : ''}<button class="btn sec" data-a="cerrar">Cancelar</button><button class="btn" id="fok">${esc(guardar)}</button>`, !!img);
   const cu = $('#capa .cu');
   cu.addEventListener('input', (ev) => { const k = ev.target.dataset.k; if (!k) return; leerForm(); if (FORM.alCambiar) { FORM.alCambiar(FORM.v, k); pintarForm(k); } });
   cu.addEventListener('focusout', (ev) => { const k = ev.target.dataset.k; const c = campos.find((x) => x.k === k); if (c && c.t === 'num' && ev.target.value.trim() !== '') ev.target.value = bs(n0(ev.target.value)); });
   cu.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName !== 'TEXTAREA') { ev.preventDefault(); $('#fok').click(); } });
   $('#fok').onclick = async () => {
     const val = leerForm();
-    for (const c of campos) if (c.req && (val[c.k] === '' || val[c.k] === null || val[c.k] === undefined)) { $('#ferr').textContent = `Falta completar: ${c.l}.`; $('#f_' + c.k).focus(); return; }
+    for (const c of campos) if (c.req && (val[c.k] === '' || val[c.k] === null || val[c.k] === undefined)) { $('#ferr').textContent = `No se guardó. Falta completar: ${c.l}.`; const el = $('#f_' + c.k); el.style.borderColor = '#9C0006'; el.style.background = '#FFF3F4'; el.scrollIntoView({ block: 'center' }); el.focus(); toast('Falta completar: ' + c.l); return; }
     $('#fok').disabled = true;
-    try { const e = await FORM.alGuardar(val); if (e) { $('#ferr').textContent = e; $('#fok').disabled = false; return; } cerrarModal(); pintar(); } catch (x) { $('#ferr').textContent = 'No se pudo guardar: ' + x.message; $('#fok').disabled = false; }
+    try { const e = await FORM.alGuardar(val); if (e) { $('#ferr').textContent = 'No se guardó. ' + e; toast(e, 5000); $('#fok').disabled = false; return; } cerrarModal(); pintar(); } catch (x) { const m = /permission/i.test(x.message || x.code || '') ? 'Su usuario no tiene permiso para guardar. Avise a la administradora.' : 'No se pudo guardar: ' + x.message; $('#ferr').textContent = m; toast(m, 6000); $('#fok').disabled = false; }
   };
   if (eliminar) $('#fdel').onclick = eliminar;
   if (FORM.alCambiar) { FORM.alCambiar(FORM.v, null); pintarForm(null); }
@@ -801,7 +844,7 @@ function arrancar() {
 /* ============================================================
    INTERFAZ — pantallas
    ============================================================ */
-const NAV = [['inicio', 'Inicio'], ['cargar', 'Cargar soporte (imagen)'], ['sep', 'Registros'], ['ventas', 'Ventas'], ['compras', 'Compras'], ['retenciones', 'Retenciones de IVA'], ['igtf', 'IGTF'], ['bancos', 'Bancos'], ['sep', 'Declaración'], ['libros', 'Libros y resumen'], ['cierre', 'Cierre y análisis'], ['reportes', 'Reportes'], ['sep', 'Sistema'], ['config', 'Configuración']];
+const NAV = [['inicio', 'Inicio'], ['cargar', 'Cargar soporte (imagen)'], ['sep', 'Registros'], ['ventas', 'Ventas'], ['compras', 'Compras'], ['retenciones', 'Retenciones de IVA'], ['igtf', 'IGTF'], ['bancos', 'Bancos'], ['sep', 'Declaración'], ['libros', 'Libros y resumen'], ['calendario', 'Calendario SENIAT'], ['cierre', 'Cierre y análisis'], ['resultados', 'Estado de resultados'], ['reportes', 'Reportes'], ['sep', 'Sistema'], ['config', 'Configuración']];
 const VISTAS = {}, ACC = {};
 const pillCond = (e, per) => (esEspecial(e, per) ? '<span class="pill esp">ESPECIAL · quincenal</span>' : '<span class="pill ord">ORDINARIO · mensual</span>');
 const tituloVista = (t, sub, acc = '') => `<div class="tit"><div><h1>${esc(t)}</h1><p>${esc(sub)}</p></div><div class="acc">${acc}</div></div>`;
@@ -886,7 +929,7 @@ function formZ(e, d, extra = {}) {
   const v = d ? { ...d } : { tipo: 'Z', emp: e.id, fecha: (px && px.fecha) || hoyISO(), maq: (px && px.maq) || (e.maquinas || [])[0] || '', sede: (px && px.sede) || (e.sedes || [])[0] || '', nz: (px && px.nz) || '', desde: (px && px.desde) || '', hasta: '', exento: 0, base: 0, iva: 0, ncBase: 0, ncIva: 0, ncExento: 0, igtfBase: 0, igtf: 0, ...extra.campos };
   if (!v.per) { v.per = v.fecha.slice(0, 7); v.q = qDeFecha(v.fecha); } if (extra.sop) v.sop = extra.sop;
   v.total = r2(n0(v.exento) + n0(v.base) + n0(v.iva));
-  const campos = [{ k: 'fecha', l: 'Fecha del Z', t: 'date', a: 'a3', req: true }, { k: 'maq', l: 'Máquina fiscal (serial)', a: 'a3', req: true, lista: maquinasDe(e) }, { k: 'nz', l: 'Nº de Reporte Z', a: 'a3', req: true },
+  const campos = [{ k: 'fecha', l: 'Fecha del Z', t: 'date', a: 'a3', req: true }, { k: 'maq', l: 'Máquina fiscal (serial)', a: 'a3', lista: maquinasDe(e), ay: 'Si la tienda tiene una sola, puede dejarlo vacío.' }, { k: 'nz', l: 'Nº de Reporte Z', a: 'a3', req: true },
     ...((e.sedes || []).length ? [{ k: 'sede', l: 'Tienda / sede', t: 'sel', a: 'a3', o: e.sedes.map((x) => [x, x]) }] : []),
     { k: 'desde', l: 'Factura inicial', a: 'a3', ay: 'Se propone la siguiente a la última del Z anterior.' }, { k: 'hasta', l: 'Factura final', a: 'a3', req: true },
     { t: 'sec', l: 'Ventas del día' }, { k: 'exento', l: 'Ventas exentas', t: 'num', a: 'a3' }, { k: 'base', l: 'Base imponible (16 %)', t: 'num', a: 'a3' }, { k: 'iva', l: 'IVA', t: 'num', a: 'a3' }, { k: 'total', l: 'Total ventas', t: 'num', a: 'a3', ro: true },
@@ -904,7 +947,7 @@ function formZ(e, d, extra = {}) {
     alCambiar: (val, k) => { alFecha(val, k); if (k === 'base') val.iva = r2(val.base * 0.16); if (k === 'ncBase') val.ncIva = r2(val.ncBase * 0.16); if (k === 'igtfBase') val.igtf = r2(val.igtfBase * 0.03);
       if (k === 'maq' && nuevo) { const p = proximoZ(S, e, val.maq); if (p && p.maq === val.maq) { val.nz = p.nz; val.desde = p.desde; } }
       val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); avisar(val); },
-    alGuardar: async (val) => { const er = validarPeriodo(e, val, d); if (er) return er;
+    alGuardar: async (val) => { const er = validarPeriodo(e, val, d); if (er) return er; if (!val.maq) val.maq = maquinasDe(e)[0] || 'ÚNICA';
       if (zDe(S, e).some((z) => z.id !== val.id && z.maq === val.maq && soloNum(z.nz) === soloNum(val.nz))) return `Ya existe el Reporte Z Nº ${val.nz} de la máquina ${val.maq}.`;
       if (soloNum(val.hasta) !== null && soloNum(val.desde) !== null && soloNum(val.hasta) < soloNum(val.desde)) return 'La factura final no puede ser menor que la inicial.';
       delete val.total; await Store.put('ventas', { ...val, tipo: 'Z', emp: e.id }, true);
@@ -1031,10 +1074,36 @@ VISTAS.retenciones = (e) => {
     cuerpo = `<div class="aviso in">Son las retenciones que los clientes especiales le hacen a esta empresa. Se descuentan del IVA a pagar en el período en que se recibe el comprobante.</div>` + (rows.length ? `<div class="tw"><table><thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th>Factura</th><th class="r">IVA factura</th><th class="c">%</th><th class="r">IVA retenido</th><th></th></tr></thead><tbody>${rows.map((d) => `<tr><td>${fechaVE(d.fecha)}${candado(e, d)}</td><td><b>${esc(d.comp)}</b></td><td>${esc(d.cliente)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.factura)}</td>${tdn(d.ivaFact)}<td class="c">${esc(d.pct)}</td>${tdn(d.monto)}<td class="r">${clip(d)} <button class="btn sec ch" data-a="editRet" data-id="${d.id}">Editar</button></td></tr>`).join('')}<tr class="tot"><td colspan="6">TOTAL RETENIDO EN EL MES</td>${tdn(suma(rows, 'monto'))}<td></td></tr></tbody></table></div>` : vacio('No hay retenciones de clientes en este mes', 'Cuando un cliente especial le entregue un comprobante de retención, cárguelo aquí.'));
   } else {
     cuerpo = `<div class="aviso in">Son las retenciones que esta empresa le hace a sus proveedores. Salen de las compras y deben enterarse al SENIAT por quincena.</div>` + periodosActuales().map((P) => { const rows = lista(S.compras).filter((d) => enPeriodo(d, e, P) && n0(d.retMonto)).sort((a, b) => String(a.comp).localeCompare(String(b.comp))); const tot = r2(rows.reduce((a, d) => a + signo(d.tipo) * n0(d.retMonto), 0));
-      return `<div class="card"><h3>${esc(P.nombre)} <small>${rows.length} retención(es) · Bs ${bs(tot)}</small></h3><p style="margin:0 0 10px">${estadoPago(e, P, 'retEnterada', 'Enteramiento de retenciones de IVA', tot)}</p>${rows.length ? `<div class="tw"><table><thead><tr><th>Comprobante</th><th>Fecha ret.</th><th>Proveedor</th><th>Factura</th><th class="r">Base</th><th class="r">IVA</th><th class="c">%</th><th class="r">Retenido</th></tr></thead><tbody>${rows.map((d) => `<tr class="clic" data-a="editCompra" data-id="${d.id}"><td>${d.comp ? `<b>${esc(d.comp)}</b>` : '<span class="pill er">SIN COMPROBANTE</span>'}</td><td>${fechaVE(d.fechaRet || d.fecha)}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.num)}</td>${tdn(d.base)}${tdn(d.iva)}<td class="c">${esc(d.retPct ?? '')}</td>${tdn(d.retMonto)}</tr>`).join('')}</tbody></table></div>` : (esEspecial(e, ST.per) ? '<p class="mini">Sin retenciones en este período.</p>' : '<p class="mini">Esta empresa es ordinaria en este mes: no retiene IVA a proveedores.</p>')}</div>`; }).join('');
+      return `<div class="card"><h3>${esc(P.nombre)} <small>${rows.length} retención(es) · Bs ${bs(tot)}</small></h3><p style="margin:0 0 10px">${estadoPago(e, P, 'retEnterada', 'Enteramiento de retenciones de IVA', tot)}</p>${rows.length ? `<p style="margin:0 0 10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec ch" data-a="retExcel" data-pk="${P.pk}">Descargar relación en Excel (archivo aparte)</button><button class="btn sec ch" data-a="retTxt" data-pk="${P.pk}">Descargar TXT para el portal SENIAT</button></p>` : ''}${rows.length ? `<div class="tw"><table><thead><tr><th>Comprobante</th><th>Fecha ret.</th><th>Proveedor</th><th>Factura</th><th class="r">Base</th><th class="r">IVA</th><th class="c">%</th><th class="r">Retenido</th><th></th></tr></thead><tbody>${rows.map((d) => `<tr><td>${d.comp ? `<b>${esc(d.comp)}</b>` : '<span class="pill er">SIN COMPROBANTE</span>'}</td><td>${fechaVE(d.fechaRet || d.fecha)}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.num)}</td>${tdn(d.base)}${tdn(d.iva)}<td class="c">${esc(d.retPct ?? '')}</td>${tdn(d.retMonto)}<td class="r">${d.comp ? `<button class="btn ch" data-a="imprimirComp" data-comp="${esc(d.comp)}">Imprimir</button> ` : ''}<button class="btn sec ch" data-a="editCompra" data-id="${d.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>` : (esEspecial(e, ST.per) ? '<p class="mini">Sin retenciones en este período.</p>' : '<p class="mini">Esta empresa es ordinaria en este mes: no retiene IVA a proveedores.</p>')}</div>`; }).join('');
   }
-  return tituloVista('Retenciones de IVA', `${e.nombre} · ${nombreMes(ST.per)}`, `<button class="btn" data-a="nuevaRet">+ Retención de un cliente</button>`) + tabs('retenciones', [['suf', 'Nos retuvieron (ventas)'], ['pra', 'Retuvimos a proveedores (compras)']]) + cuerpo;
+  return tituloVista('Retenciones de IVA', `${e.nombre} · ${nombreMes(ST.per)}`, `<button class="btn" data-a="nuevaRet">+ Retención de un cliente</button>${esEspecial(e, ST.per) ? '<button class="btn ama" data-a="emitirComp">Emitir comprobante a proveedor</button>' : ''}`) + tabs('retenciones', [['suf', 'Nos retuvieron (ventas)'], ['pra', 'Retuvimos a proveedores (compras)']]) + cuerpo;
 };
+
+/* ───────── Comprobante de retención de IVA (a proveedores) ───────── */
+const netoCompra = (d) => r2(n0(d.exento) + n0(d.base) + n0(d.iva));
+ACC.emitirComp = () => { const e = emp(); const cand = lista(S.compras).filter((d) => d.emp === e.id && d.per === ST.per && n0(d.iva) > 0 && !d.comp);
+  if (!cand.length) return toast('No hay facturas de compra con IVA pendientes de comprobante en este mes. Cargue primero la factura en Compras.', 6000);
+  const provs = [...new Map(cand.map((d) => [rifKey(d.rif), d])).values()];
+  const pinta = (rk) => cand.filter((d) => rifKey(d.rif) === rk).map((d) => `<label style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #e9ece9"><input type="checkbox" class="selFac" value="${d.id}" checked> <span style="flex:1">${d.tipo === 'FAC' ? 'Factura' : d.tipo} <b>${esc(d.num)}</b> del ${fechaVE(d.fecha)} · control ${esc(d.control || 'N/A')}</span><span>IVA Bs ${bs(d.iva)}</span></label>`).join('');
+  abrirForm({ titulo: 'Emitir comprobante de retención de IVA', guardar: 'Emitir comprobante', v: { prov: rifKey(provs[0].rif), comp: proximoComprobante(e, ST.per), fechaRet: hoyISO().slice(0, 7) === ST.per ? hoyISO() : finMes(ST.per), pct: 75 },
+    aviso: '<div class="aviso in">Elija el proveedor y marque las facturas ya cargadas en Compras. El sistema calcula la retención, les coloca el número de comprobante y quedan reflejadas en el libro de compras.</div>',
+    campos: [{ k: 'prov', l: 'Proveedor', t: 'sel', a: 'a12', o: provs.map((d) => [rifKey(d.rif), `${d.prov} · ${d.rif}`]) }, { t: 'html', html: `<div id="listaFac">${pinta(rifKey(provs[0].rif))}</div>` }, { k: 'comp', l: 'Nº de comprobante', a: 'a4', req: true, ay: 'AAAAMM + 8 dígitos.' }, { k: 'fechaRet', l: 'Fecha del comprobante', t: 'date', a: 'a4', req: true }, { k: 'pct', l: '% de retención', t: 'sel', a: 'a4', o: [[75, '75 %'], [100, '100 %']] }],
+    alCambiar: (v, k) => { if (k === 'prov') $('#listaFac').innerHTML = pinta(v.prov); },
+    alGuardar: async (v) => { const ids = $$('.selFac:checked').map((x) => x.value); if (!ids.length) return 'Marque al menos una factura.'; if (!/^\d{14}$/.test(v.comp)) return 'El número de comprobante debe tener 14 dígitos: año, mes y 8 dígitos de secuencia.';
+      if (lista(S.compras).some((d) => d.emp === e.id && d.comp === v.comp && rifKey(d.rif) !== v.prov)) return 'Ese número de comprobante ya se usó con otro proveedor.';
+      for (const id of ids) { const d = S.compras.get(id); await Store.put('compras', { ...d, comp: v.comp, fechaRet: v.fechaRet, retPct: +v.pct, retMonto: r2(n0(d.iva) * (+v.pct) / 100), sinRet: false }, true); }
+      toast('Comprobante emitido. Puede imprimirlo desde la lista.'); ST.tab.retenciones = 'pra'; } }); };
+ACC.imprimirComp = (d) => { const e = emp(); const F = lista(S.compras).filter((x) => x.emp === e.id && x.comp === d.comp).sort((a, b) => a.fecha.localeCompare(b.fecha)); if (!F.length) return; const f0 = F[0]; const t = (k) => bs(F.reduce((a, x) => a + signo(x.tipo) * n0(typeof k === 'function' ? k(x) : x[k]), 0));
+  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Comprobante ${esc(d.comp)}</title><style>body{font-family:Arial,sans-serif;font-size:11px;color:#111;margin:18px}h1{font-size:14px;text-align:center;margin:4px 0}p{margin:2px 0}.c{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:10px 0}.b{border:1px solid #111;padding:6px}.b small{display:block;font-size:9px;text-transform:uppercase;color:#444}table{border-collapse:collapse;width:100%;margin-top:10px}th,td{border:1px solid #111;padding:4px;font-size:10px}th{background:#E8F5E9}td.r{text-align:right}.f{display:grid;grid-template-columns:1fr 1fr;gap:60px;margin-top:70px;text-align:center}.f div{border-top:1px solid #111;padding-top:4px}@page{size:letter landscape;margin:10mm}</style></head><body>
+  <h1>COMPROBANTE DE RETENCIÓN DEL IMPUESTO AL VALOR AGREGADO</h1><p style="text-align:center;font-size:9px">Ley de IVA, artículo 11: la Administración Tributaria podrá designar como responsables del pago del impuesto, en calidad de agentes de retención, a quienes por sus funciones públicas o por razón de sus actividades privadas intervengan en operaciones gravadas con el impuesto.</p>
+  <div class="c"><div class="b"><small>Nº de comprobante</small><b>${esc(d.comp)}</b></div><div class="b"><small>Fecha de emisión</small>${fechaVE(f0.fechaRet || f0.fecha)}</div><div class="b"><small>Período fiscal</small>Año ${f0.per.slice(0, 4)} · Mes ${f0.per.slice(5, 7)}</div></div>
+  <div class="c" style="grid-template-columns:2fr 1fr"><div class="b"><small>Nombre o razón social del agente de retención</small>${esc(e.razon)}</div><div class="b"><small>RIF del agente de retención</small>${esc(e.rif)}</div></div><div class="b"><small>Dirección fiscal del agente de retención</small>${esc(e.dir || '')}</div>
+  <div class="c" style="grid-template-columns:2fr 1fr"><div class="b"><small>Nombre o razón social del sujeto retenido</small>${esc(f0.prov)}</div><div class="b"><small>RIF del sujeto retenido</small>${esc(f0.rif)}</div></div>
+  <table><thead><tr><th>Oper. Nº</th><th>Fecha de la factura</th><th>Nº de factura</th><th>Nº de control</th><th>Nº nota débito</th><th>Nº nota crédito</th><th>Tipo de transacción</th><th>Nº factura afectada</th><th>Total compras incluyendo IVA</th><th>Compras sin derecho a crédito</th><th>Base imponible</th><th>% alícuota</th><th>Impuesto IVA</th><th>IVA retenido</th></tr></thead><tbody>
+  ${F.map((x, i) => { const sg = signo(x.tipo); return `<tr><td>${i + 1}</td><td>${fechaVE(x.fecha)}</td><td>${x.tipo === 'FAC' ? esc(x.num) : ''}</td><td>${esc(x.control || '')}</td><td>${x.tipo === 'ND' ? esc(x.num) : ''}</td><td>${x.tipo === 'NC' ? esc(x.num) : ''}</td><td>${x.tipo === 'NC' ? '03-Anul' : x.tipo === 'ND' ? '02-Compl' : '01-Reg'}</td><td>${esc(x.afect || '')}</td><td class="r">${bs(sg * netoCompra(x))}</td><td class="r">${bs(sg * n0(x.exento))}</td><td class="r">${bs(sg * n0(x.base))}</td><td class="r">${n0(x.alic) || 16}</td><td class="r">${bs(sg * n0(x.iva))}</td><td class="r">${bs(sg * n0(x.retMonto))}</td></tr>`; }).join('')}
+  <tr><th colspan="8" style="text-align:right">TOTALES</th><th class="r">${t(netoCompra)}</th><th class="r">${t('exento')}</th><th class="r">${t('base')}</th><th></th><th class="r">${t('iva')}</th><th class="r">${t('retMonto')}</th></tr></tbody></table>
+  <div class="f"><div>Firma y sello del agente de retención</div><div>Recibido por el sujeto retenido · Fecha: ____/____/______</div></div><script>window.onload=function(){window.print()}<\/script></body></html>`;
+  const w = window.open('', '_blank'); if (!w) return toast('El navegador bloqueó la ventana. Permita las ventanas emergentes para este sitio e intente de nuevo.', 6000); w.document.write(html); w.document.close(); };
 
 /* ───────── IGTF ───────── */
 VISTAS.igtf = (e) => {
@@ -1053,16 +1122,21 @@ ACC.q = (d) => { ST.tab.q = d.q; pintar(); };
 const selQuincena = (e) => (periodosDe(e, ST.per).length > 1 ? `<div class="tabs noimp">${[['m', 'Mes completo'], ['1', '1ra quincena'], ['2', '2da quincena']].map(([k, l]) => `<button class="${(ST.tab.q || 'm') === k ? 'on' : ''}" data-a="q" data-q="${k}">${l}</button>`).join('')}</div>` : '');
 
 /* ───────── Resumen estilo declaración ───────── */
-function filasResumen(r) {
-  const v = r.ventas, c = r.compras;
-  return [['s', 'DÉBITOS FISCALES', 'BASE IMPONIBLE', 'DÉBITO FISCAL'], ['', 'Ventas internas no gravadas (exentas)', v.exento, null], ['', 'Ventas internas gravadas por alícuota general · contribuyentes', v.baseC, v.ivaC], ['', 'Ventas internas gravadas por alícuota general · no contribuyentes', v.baseN, v.ivaN], ['t', 'Total ventas y débitos fiscales', r2(v.exento + v.base), r.debito],
-    ['s', 'CRÉDITOS FISCALES', 'BASE IMPONIBLE', 'CRÉDITO FISCAL'], ['', 'Compras no gravadas o sin derecho a crédito fiscal', c.exento, null], ['', 'Compras internas gravadas por alícuota general', c.base, c.iva], ['t', 'Total compras y créditos fiscales del período', r2(c.exento + c.base), r.credito], ['', 'Excedente de crédito fiscal del período anterior', null, r.excAnt], ['t', 'Total créditos fiscales', null, r2(r.credito + r.excAnt)],
-    ['s', 'AUTOLIQUIDACIÓN', '', ''], ['', 'Total cuota tributaria del período', null, r.cuota], ['', 'Excedente de crédito fiscal para el período siguiente', null, r.excSig],
-    ['s', 'RETENCIONES DE IVA (las que nos hicieron los clientes)', '', ''], ['', 'Retenciones acumuladas por descontar', null, r.retAnt], ['', 'Retenciones del período', null, r.retPeriodo], ['', 'Retenciones descontadas en esta declaración', null, r.retAplic], ['', 'Saldo de retenciones no aplicado (pasa al siguiente)', null, r.retSig],
-    ['g', 'TOTAL A PAGAR', null, r.pagar],
-    ['s', 'OTRAS OBLIGACIONES DEL PERÍODO', '', ''], ['', 'IVA retenido a proveedores (por enterar)', null, r.retPracticadas], ['', 'IGTF percibido en ventas', null, r.igtf]];
-}
-const htmlResumen = (r) => `<div class="tw" style="max-width:760px"><table class="res"><tbody>${filasResumen(r).map(([t, l, a, b]) => (t === 's' ? `<tr class="s"><td>${esc(l)}</td><td class="r">${esc(a)}</td><td class="r">${esc(b)}</td></tr>` : `<tr class="${t === 'g' ? 'g' : t === 't' ? 'tot' : ''}"><td>${esc(l)}</td><td class="r">${a === null ? '' : bs(a)}</td><td class="r">${b === null ? '' : bs(b)}</td></tr>`)).join('')}</tbody></table></div><p class="mini">${r.apertura.origen === 'cierre' ? 'El excedente y las retenciones anteriores vienen del cierre del período pasado.' : r.apertura.origen === 'inicial' ? 'El excedente y las retenciones anteriores son los saldos iniciales cargados en Configuración.' : 'El período anterior aún no está cerrado: el excedente anterior es un estimado con lo cargado.'}</p>`;
+// Filas con la estructura de la declaración de IVA: [tipo, ítem, concepto, casilla base, base, casilla impuesto, impuesto]
+function filasDebitos(r) { const v = r.ventas;
+  return [['s', '', 'DÉBITOS FISCALES', '', 'BASE IMPONIBLE', '', 'DÉBITO FISCAL'], ['', 1, 'Ventas internas no gravadas', 40, v.exento, '', null], ['', 2, 'Ventas de exportación', 41, 0, '', null], ['', 3, 'Ventas internas gravadas por alícuota general', 42, v.baseG, 43, v.ivaG], ['', 5, 'Ventas internas gravadas por alícuota reducida', 443, v.base8, 453, v.iva8],
+    ['t', 6, 'Total ventas y débitos fiscales para efectos de determinación', 46, r2(v.exento + v.base), 47, r.debito], ['', 7, 'Ajustes a los débitos fiscales de períodos anteriores', '', null, 48, 0], ['t', 9, 'Total débitos fiscales', '', null, 49, r.debito]]; }
+function filasCreditos(r) { const c = r.compras;
+  return [['s', '', 'CRÉDITOS FISCALES', '', 'BASE IMPONIBLE', '', 'CRÉDITO FISCAL'], ['', 10, 'Compras no gravadas y/o sin derecho a crédito fiscal', 30, c.exento, '', null], ['', 11, 'Importaciones gravadas por alícuota general', 31, 0, 32, 0], ['', 14, 'Compras internas gravadas por alícuota general', 33, c.baseG, 34, c.ivaG], ['', 16, 'Compras internas gravadas por alícuota reducida', 333, c.base8, 343, c.iva8],
+    ['t', 17, 'Total compras y créditos fiscales del período', 35, r2(c.exento + c.base), 36, r.credito], ['', 18, 'Créditos fiscales totalmente deducibles', '', null, 70, r.credito], ['', 21, 'Excedente de créditos fiscales del período anterior (ítem 60 de la declaración anterior)', '', null, 20, r.excAnt], ['', 24, 'Ajustes a los créditos fiscales de períodos anteriores', '', null, 38, 0], ['t', 26, 'Total créditos fiscales', '', null, 39, r2(r.credito + r.excAnt)]]; }
+function filasAutoliq(r) {
+  return [['s', '', 'AUTOLIQUIDACIÓN', '', '', '', ''], ['', 27, 'Total cuota tributaria del período', '', null, 53, r.cuota], ['', 28, 'Excedente de crédito fiscal para el período siguiente', '', null, 60, r.excSig], ['', 32, 'Sub-total impuesto a pagar', '', null, 78, r.cuota],
+    ['s', '', 'RETENCIONES IVA', '', '', '', ''], ['', 33, 'Retenciones acumuladas por descontar', '', null, 54, r.retAnt], ['', 34, 'Retenciones del período', '', null, 66, r.retPeriodo], ['t', 37, 'Total retenciones', '', null, 74, r.retDisp], ['', 38, 'Retenciones soportadas y descontadas en esta declaración', '', null, 55, r.retAplic], ['', 39, 'Saldo de retenciones de IVA no aplicado', '', null, 67, r.retSig],
+    ['g', 50, 'TOTAL A PAGAR', '', null, 90, r.pagar]]; }
+function filasOtras(r) { return [['s', '', 'OTRAS OBLIGACIONES DEL PERÍODO (se declaran aparte)', '', '', '', ''], ['', '', 'IVA retenido a proveedores, por enterar', '', null, '', r.retPracticadas], ['', '', 'IGTF percibido en ventas', '', null, '', r.igtf]]; }
+const filasResumen = (r) => [...filasDebitos(r), ...filasCreditos(r), ...filasAutoliq(r), ...filasOtras(r)];
+const tablaDecl = (F) => `<div class="tw" style="max-width:900px"><table class="res"><tbody>${F.map(([t, it, l, ca, a, cb, b]) => (t === 's' ? `<tr class="s"><td class="c">${it === '' ? 'ÍTEM' : ''}</td><td>${esc(l)}</td><td></td><td class="r">${esc(a)}</td><td></td><td class="r">${esc(b)}</td></tr>` : `<tr class="${t === 'g' ? 'g' : t === 't' ? 'tot' : ''}"><td class="c">${esc(it)}</td><td>${esc(l)}</td><td class="c cas">${esc(ca)}</td><td class="r">${a === null ? '' : bs(a)}</td><td class="c cas">${esc(cb)}</td><td class="r">${b === null ? '' : bs(b)}</td></tr>`)).join('')}</tbody></table></div>`;
+const htmlResumen = (r) => tablaDecl(filasResumen(r)) + `<p class="mini">Los números de ítem y de casilla son los de la planilla de declaración de IVA. ${r.apertura.origen === 'cierre' ? 'El excedente y las retenciones anteriores vienen del cierre del período pasado.' : r.apertura.origen === 'inicial' ? 'El excedente y las retenciones anteriores son los saldos iniciales cargados en Configuración.' : 'El período anterior aún no está cerrado: el excedente anterior es un estimado con lo cargado.'}</p>`;
 const COLV = [['op', 'Nº', 't'], ['fecha', 'Fecha', 'd'], ['rif', 'RIF', 't'], ['nombre', 'Nombre o razón social', 't'], ['nz', 'Nº Reporte Z', 't'], ['maq', 'Máquina fiscal', 't'], ['desde', 'Factura desde', 't'], ['hasta', 'Factura hasta', 't'], ['num', 'Nº factura', 't'], ['control', 'Nº control', 't'], ['nd', 'Nota débito', 't'], ['nc', 'Nota crédito', 't'], ['afect', 'Fact. afectada', 't'], ['trans', 'Tipo trans.', 't'], ['total', 'Total ventas con IVA', 'n'], ['exento', 'Ventas exentas', 'n'], ['baseC', 'Base contribuyentes', 'n'], ['ivaC', 'IVA contribuyentes', 'n'], ['baseN', 'Base no contribuyentes', 'n'], ['ivaN', 'IVA no contribuyentes', 'n'], ['ret', 'IVA retenido', 'n'], ['comp', 'Comprobante', 't'], ['igtf', 'IGTF', 'n']];
 const COLC = [['op', 'Nº', 't'], ['fecha', 'Fecha', 'd'], ['rif', 'RIF', 't'], ['nombre', 'Nombre o razón social', 't'], ['comp', 'Nº comprobante', 't'], ['fechaRet', 'Fecha retención', 'd'], ['num', 'Nº documento', 't'], ['control', 'Nº control', 't'], ['nd', 'Nota débito', 't'], ['nc', 'Nota crédito', 't'], ['afect', 'Fact. afectada', 't'], ['trans', 'Tipo trans.', 't'], ['total', 'Total compras con IVA', 'n'], ['exento', 'Sin derecho a crédito', 'n'], ['base', 'Base imponible', 'n'], ['alic', '% alícuota', 't'], ['iva', 'Impuesto IVA', 'n'], ['ret', 'IVA retenido', 'n']];
 function tablaLibro(cols, L) {
@@ -1073,8 +1147,9 @@ VISTAS.libros = (e) => {
   const t = ST.tab.libros || 'res'; const P = pSel(e); const ps = periodosDe(e, ST.per);
   const enc = `<div class="soloimp"><h2>${esc(e.razon)}</h2><p>RIF ${esc(e.rif)} · ${esc(e.dir || '')}</p><h3>${{ res: 'RESUMEN DE IVA', ven: 'LIBRO DE VENTAS', com: 'LIBRO DE COMPRAS' }[t]} · ${esc(P.nombre.toUpperCase())}</h3></div>`;
   let cuerpo;
-  if (t === 'ven') cuerpo = tablaLibro(COLV, libroVentas(S, e, P));
-  else if (t === 'com') cuerpo = tablaLibro(COLC, libroCompras(S, e, P));
+  const rsP = (P.q === 0 && ps.length > 1 ? ps : [ps.find((x) => x.pk === P.pk) || ps[0]]).map((p) => [p, resumenIVA(S, e, p)]);
+  if (t === 'ven') cuerpo = tablaLibro(COLV, libroVentas(S, e, P)) + rsP.map(([p, r]) => `<div class="card" style="margin-top:16px"><h3>Resumen de ventas · ${esc(p.nombre)}</h3>${tablaDecl(filasDebitos(r))}</div>`).join('');
+  else if (t === 'com') cuerpo = tablaLibro(COLC, libroCompras(S, e, P)) + rsP.map(([p, r]) => `<div class="card" style="margin-top:16px"><h3>Resumen de compras · ${esc(p.nombre)}</h3>${tablaDecl([...filasCreditos(r), ...filasAutoliq(r)])}</div>`).join('');
   else cuerpo = (P.q === 0 && ps.length > 1 ? ps : [ps.find((x) => x.pk === P.pk) || ps[0]]).map((p) => `<div class="card"><h3>${esc(p.nombre)}</h3>${htmlResumen(resumenIVA(S, e, p))}</div>`).join('');
   return tituloVista('Libros y resumen', `${e.razon} · RIF ${e.rif} · ${nombreMes(ST.per)}`, `<button class="btn" data-a="excel">Descargar Excel</button><button class="btn sec" data-a="imprimir">Imprimir / PDF</button>`) + enc
     + `<div class="noimp">${tabs('libros', [['res', 'Resumen de IVA'], ['ven', 'Libro de ventas'], ['com', 'Libro de compras']])}</div>` + selQuincena(e) + cuerpo;
@@ -1110,17 +1185,20 @@ ACC.excel = async () => {
   };
   // RESUMEN
   const wr = wb.addWorksheet('RESUMEN', { properties: { tabColor: { argb: V } }, pageSetup: { orientation: 'portrait', paperSize: 1, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
-  wr.getColumn(1).width = 18; wr.getColumn(2).width = 62; wr.getColumn(3).width = 22; wr.getColumn(4).width = 22; banner(wr, 'RESUMEN DE IVA', 4); wr.views = [{ showGridLines: false }];
+  wr.getColumn(1).width = 18; wr.getColumn(2).width = 70; wr.getColumn(3).width = 9; wr.getColumn(4).width = 22; wr.getColumn(5).width = 9; wr.getColumn(6).width = 22; banner(wr, 'RESUMEN DE IVA', 6); wr.views = [{ showGridLines: false }];
+  const bloque = (ws, fila, F) => { for (const [tp, it, l, ca, a, cb, b] of F) { const row = ws.getRow(fila++); const vals = [tp === 's' && it === '' ? 'ÍTEM' : it, l, tp === 's' ? '' : ca, tp === 's' ? a : a === null ? '' : a, tp === 's' ? '' : cb, tp === 's' ? b : b === null ? '' : b];
+      vals.forEach((val, i) => { const c = row.getCell(i + 1); c.value = val; c.font = { name: 'Arial', size: tp === 'g' ? 12 : 10, bold: tp !== '', color: { argb: tp === 's' ? 'FFFFFFFF' : 'FF111111' } }; c.border = { top: borde, bottom: borde, left: borde, right: borde }; if (tp === 's') c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: V } }; if (tp === 't') c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: CL } }; if (tp === 'g') c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: A } };
+        if (i === 3 || i === 5) { c.numFmt = NUM; c.alignment = { horizontal: 'right' }; } else if (i !== 1) c.alignment = { horizontal: 'center' }; }); } return fila; };
   let fila = 6;
   for (const p of periodosDe(e, ST.per)) { const r = resumenIVA(S, e, p);
     const t = wr.getCell(fila, 2); t.value = p.nombre.toUpperCase(); t.font = { name: 'Arial', size: 14, bold: true, color: { argb: V } }; fila += 1;
-    for (const [tp, l, a, b] of filasResumen(r)) { const row = wr.getRow(fila++); const c2 = row.getCell(2), c3 = row.getCell(3), c4 = row.getCell(4); c2.value = l; c3.value = a === null ? '' : a; c4.value = b === null ? '' : b;
-      for (const c of [c2, c3, c4]) { c.font = { name: 'Arial', size: tp === 'g' ? 12 : 10, bold: tp !== '', color: { argb: tp === 's' ? 'FFFFFFFF' : 'FF111111' } }; c.border = { top: borde, bottom: borde, left: borde, right: borde }; if (tp === 's') c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: V } }; if (tp === 't') c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: CL } }; if (tp === 'g') c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: A } }; }
-      c3.numFmt = c4.numFmt = NUM; c3.alignment = c4.alignment = { horizontal: 'right' }; }
-    fila += 1; }
-  for (const [i, tx] of analisisEscrito(S, e, ST.per).entries()) { const c = wr.getCell(fila + i, 2); c.value = tx; c.alignment = { wrapText: true, vertical: 'top' }; c.font = { name: 'Arial', size: 10, color: { argb: 'FF111111' } }; wr.mergeCells(fila + i, 2, fila + i, 4); wr.getRow(fila + i).height = Math.max(30, Math.ceil(tx.length / 95) * 14); }
-  hoja('LIBRO DE VENTAS', 'LIBRO DE VENTAS', COLV, libroVentas(S, e, mesP));
-  hoja('LIBRO DE COMPRAS', 'LIBRO DE COMPRAS', COLC, libroCompras(S, e, mesP));
+    fila = bloque(wr, fila, filasResumen(r)) + 1; }
+  for (const [i, tx] of analisisEscrito(S, e, ST.per).entries()) { const c = wr.getCell(fila + i, 2); c.value = tx; c.alignment = { wrapText: true, vertical: 'top' }; c.font = { name: 'Arial', size: 10, color: { argb: 'FF111111' } }; wr.mergeCells(fila + i, 2, fila + i, 6); wr.getRow(fila + i).height = Math.max(30, Math.ceil(tx.length / 95) * 14); }
+  const pie = (ws, n, fn, tit) => { let f = n + 10; for (const p of periodosDe(e, ST.per)) { const c = ws.getCell(f, 2); c.value = tit + ' · ' + p.nombre.toUpperCase(); c.font = { name: 'Arial', size: 12, bold: true, color: { argb: V } }; f = bloqueLibro(ws, f + 1, fn(resumenIVA(S, e, p))) + 1; } };
+  const bloqueLibro = (ws, fila, F) => { for (const [tp, it, l, ca, a, cb, b] of F) { const row = ws.getRow(fila++); [[2, tp === 's' && it === '' ? 'ÍTEM' : it], [3, ''], [4, l], [5, tp === 's' ? '' : ca], [6, tp === 's' ? a : a === null ? '' : a], [7, tp === 's' ? '' : cb], [8, tp === 's' ? b : b === null ? '' : b]].forEach(([col, val]) => { const c = row.getCell(col); c.value = val; c.font = { name: 'Arial', size: 10, bold: tp !== '', color: { argb: tp === 's' ? 'FFFFFFFF' : 'FF111111' } }; c.border = { top: borde, bottom: borde, left: borde, right: borde }; if (tp === 's') c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: V } }; if (tp === 't') c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: CL } }; if (tp === 'g') c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: A } }; if (col === 6 || col === 8) { c.numFmt = NUM; c.alignment = { horizontal: 'right' }; } }); } return fila; };
+  const LVx = libroVentas(S, e, mesP), LCx = libroCompras(S, e, mesP);
+  pie(hoja('LIBRO DE VENTAS', 'LIBRO DE VENTAS', COLV, LVx), LVx.length, filasDebitos, 'RESUMEN DE VENTAS');
+  pie(hoja('LIBRO DE COMPRAS', 'LIBRO DE COMPRAS', COLC, LCx), LCx.length, (r) => [...filasCreditos(r), ...filasAutoliq(r)], 'RESUMEN DE COMPRAS');
   const rs = lista(S.ret).filter((d) => d.emp === e.id && d.per === ST.per).sort((a, b) => a.fecha.localeCompare(b.fecha)).map((d, i) => ({ ...d, op: i + 1, nombre: d.cliente }));
   hoja('RET. DE CLIENTES', 'RETENCIONES DE IVA EN VENTAS', [['op', 'Nº', 't'], ['fecha', 'Fecha', 'd'], ['comp', 'Comprobante', 't'], ['nombre', 'Cliente', 't'], ['rif', 'RIF', 't'], ['factura', 'Factura', 't'], ['ivaFact', 'IVA factura', 'n'], ['monto', 'IVA retenido', 'n']], rs, { comp: 20 });
   const rp = lista(S.compras).filter((d) => d.emp === e.id && d.per === ST.per && n0(d.retMonto)).sort((a, b) => String(a.comp).localeCompare(String(b.comp))).map((d, i) => ({ ...d, op: i + 1, nombre: d.prov, q: 'Q' + qDe(d), fechaRet: d.fechaRet || d.fecha }));
@@ -1131,6 +1209,24 @@ ACC.excel = async () => {
   descargar(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `LIBROS_IVA_${sinAc(e.nombre).toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_${nombreMes(ST.per).toUpperCase().replace(' ', '_')}.xlsx`);
   toast('Excel descargado.');
 };
+
+/* ───────── Retenciones de compras: archivo aparte (Excel y TXT del portal) ───────── */
+const retCompras = (e, P) => lista(S.compras).filter((d) => enPeriodo(d, e, P) && n0(d.retMonto)).sort((a, b) => String(a.comp).localeCompare(String(b.comp)) || a.fecha.localeCompare(b.fecha));
+ACC.retExcel = async (d) => { const e = emp(); const P = periodosActuales().find((x) => x.pk === d.pk); const R = retCompras(e, P); if (!R.length) return toast('No hay retenciones en este período.');
+  try { await cargarScript(CDN.excel); } catch (x) { return toast(x.message, 6000); }
+  const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('RETENCIONES IVA', { properties: { tabColor: { argb: 'FF006300' } }, pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }, views: [{ state: 'frozen', ySplit: 6, showGridLines: false }] });
+  const cols = [['Nº', 6], ['Nº comprobante', 20], ['Fecha retención', 14], ['RIF proveedor', 15], ['Proveedor', 40], ['Fecha factura', 14], ['Nº factura', 14], ['Nº control', 14], ['Tipo', 8], ['Fact. afectada', 14], ['Total con IVA', 17], ['Sin derecho a crédito', 17], ['Base imponible', 17], ['% alíc.', 8], ['IVA', 17], ['% ret.', 8], ['IVA retenido', 17]];
+  const fill = (c, argb) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb } }; }; const bd = { style: 'thin', color: { argb: 'FFBFBFBF' } };
+  cols.forEach(([, w], i) => { ws.getColumn(i + 1).width = w; }); for (let r = 1; r <= 3; r++) for (let c = 1; c <= cols.length; c++) fill(ws.getCell(r, c), 'FF006300'); for (let c = 1; c <= cols.length; c++) fill(ws.getCell(4, c), 'FFF2CE14'); ws.getRow(1).height = 30; ws.getRow(4).height = 5;
+  ws.getCell('B1').value = 'RELACIÓN DE RETENCIONES DE IVA A PROVEEDORES'; ws.getCell('B1').font = { name: 'Arial', size: 18, bold: true, color: { argb: 'FFFFFFFF' } }; ws.getCell('B2').value = `${e.razon} · RIF ${e.rif}`; ws.getCell('B2').font = { name: 'Arial', size: 10, italic: true, color: { argb: 'FFFFFFFF' } }; ws.getCell('B3').value = 'PERÍODO: ' + P.nombre.toUpperCase(); ws.getCell('B3').font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFF2CE14' } };
+  cols.forEach(([h], i) => { const c = ws.getCell(6, i + 1); c.value = h.toUpperCase(); c.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; fill(c, 'FF006300'); c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.border = { top: bd, bottom: bd, left: bd, right: bd }; }); ws.getRow(6).height = 30;
+  R.forEach((x, j) => { const sg = signo(x.tipo); const fd = (f) => (f ? new Date(f + 'T00:00:00Z') : ''); [j + 1, x.comp || '', fd(x.fechaRet || x.fecha), x.rif, x.prov, fd(x.fecha), x.num, x.control || '', x.tipo, x.afect || '', sg * netoCompra(x), sg * n0(x.exento), sg * n0(x.base), n0(x.alic) || 16, sg * n0(x.iva), x.retPct || '', sg * n0(x.retMonto)].forEach((v, i) => { const c = ws.getCell(7 + j, i + 1); c.value = v; c.font = { name: 'Arial', size: 10 }; c.border = { top: bd, bottom: bd, left: bd, right: bd }; if ([10, 11, 12, 14, 16].includes(i)) { c.numFmt = '#,##0.00;-#,##0.00;"-"'; } if (i === 2 || i === 5) c.numFmt = 'dd/mm/yyyy'; }); });
+  const fin = 7 + R.length; [[5, 'TOTAL'], ...[11, 12, 13, 15, 17].map((c) => [c, { formula: `SUM(${ws.getColumn(c).letter}7:${ws.getColumn(c).letter}${fin - 1})` }])].forEach(([c, v]) => { ws.getCell(fin, c).value = v; }); for (let c = 1; c <= cols.length; c++) { const x = ws.getCell(fin, c); x.font = { name: 'Arial', size: 10, bold: true }; fill(x, 'FFE8F5E9'); x.numFmt = '#,##0.00;-#,##0.00;"-"'; x.border = { top: { style: 'medium', color: { argb: 'FF006300' } }, bottom: bd, left: bd, right: bd }; }
+  await descargar(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `RETENCIONES_IVA_${sinAc(e.nombre).toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_${P.pk}.xlsx`); toast('Archivo de retenciones descargado.'); };
+// TXT de retenciones para el portal: 16 columnas separadas por tabulador
+ACC.retTxt = async (d) => { const e = emp(); const P = periodosActuales().find((x) => x.pk === d.pk); const R = retCompras(e, P); if (!R.length) return toast('No hay retenciones en este período.'); const sin = R.filter((x) => !x.comp); if (sin.length) return toast(`Hay ${sin.length} retención(es) sin número de comprobante. Emítalos antes de generar el archivo.`, 6000);
+  const nn = (v) => (Number(v) || 0).toFixed(2); const lineas = R.map((x) => [rifKey(e.rif), P.per.replace('-', ''), x.fecha, 'C', x.tipo === 'ND' ? '02' : x.tipo === 'NC' ? '03' : '01', rifKey(x.rif), x.num, x.control || '0', nn(netoCompra(x)), nn(x.base), nn(x.retMonto), x.afect || '0', x.comp, nn(x.exento), nn(n0(x.alic) || 16), '0'].join('\t'));
+  await descargar(new Blob([lineas.join('\r\n') + '\r\n'], { type: 'text/plain' }), `RETENCIONES_${rifKey(e.rif)}_${P.pk}.txt`); toast('Archivo TXT descargado. Revíselo con la contadora antes de subirlo al portal.', 6000); };
 
 /* ───────── CIERRE Y ANÁLISIS ───────── */
 ACC.cerrarPer = (d) => { const e = emp(); const P = periodosActuales().find((x) => x.pk === d.pk); const r = resumenIVA(S, e, P); const al = alertas(S, e, ST.per).filter((a) => a.sev === 'alta').length;
@@ -1146,7 +1242,7 @@ VISTAS.cierre = (e) => {
     return `<div class="card"><h3>${esc(P.nombre)} ${dp.cerrado ? `<span class="pill ok">CERRADO</span> <small>por ${esc(dp.cerradoPor || '')} el ${fechaVE(dp.fechaCierre)}</small>` : '<span class="pill pv">ABIERTO</span>'}</h3>
       <div class="kpis"><div class="kpi"><small>Débito fiscal</small><b>Bs ${bs(r.debito)}</b></div><div class="kpi"><small>Crédito + excedente anterior</small><b>Bs ${bs(r.credito + r.excAnt)}</b></div><div class="kpi dest"><small>${r.pagar > 0 ? 'IVA a pagar' : 'Excedente al siguiente'}</small><b>Bs ${bs(r.pagar > 0 ? r.pagar : r.excSig)}</b></div><div class="kpi"><small>Retenciones por descontar</small><b>Bs ${bs(r.retSig)}</b><span>pasan al siguiente</span></div></div>
       ${!dp.cerrado && !(cp && cp.cerrado) && r.apertura.origen === 'estimado' ? `<div class="aviso pv">El período anterior (${esc(prev.nombre)}) no está cerrado: conviene cerrarlo primero para que el excedente sea definitivo.</div>` : ''}
-      <p style="margin:0 0 10px"><b>Pago del IVA:</b> ${estadoPago(e, P, 'pagoIVA', 'Pago del IVA', r.pagar)}</p>
+      <p style="margin:0 0 8px"><b>Declaración:</b> ${estadoDecl(e, P)}</p><p style="margin:0 0 10px"><b>Pago del IVA:</b> ${estadoPago(e, P, 'pagoIVA', 'Pago del IVA', r.pagar)}</p>
       ${esAdmin() ? (dp.cerrado ? `<button class="btn sec" data-a="reabrir" data-pk="${P.pk}">Reabrir período</button> <button class="btn" data-a="sigMes">Ir al mes siguiente</button>` : `<button class="btn ama" data-a="cerrarPer" data-pk="${P.pk}">Cerrar ${esc(P.nombre)}</button>`) : '<span class="mini">Solo el administrador puede cerrar o reabrir períodos.</span>'}</div>`; }).join('');
   return tituloVista('Cierre y análisis', `${e.nombre} · ${nombreMes(ST.per)}`, `<button class="btn sec" data-a="ir" data-v="libros">Ver libros</button>`) + tarjetas
     + `<div class="card"><h3>Análisis escrito del mes <button class="btn sec ch noimp" data-a="copiarAnalisis" style="float:right">Copiar</button></h3><div class="parr">${analisisEscrito(S, e, ST.per).map((p) => `<p>${esc(p)}</p>`).join('')}</div></div>
@@ -1168,8 +1264,49 @@ VISTAS.reportes = (e) => {
     <div class="card"><h3>IVA a pagar por empresa y mes <small>todo el grupo · ${anio}</small></h3><div class="tw"><table><thead><tr><th>Empresa</th>${MESES.map((m) => `<th class="r">${m.slice(0, 3)}</th>`).join('')}<th class="r">Total</th></tr></thead><tbody>${grupo}</tbody></table></div></div>`;
 };
 
+/* ───────── CALENDARIO SENIAT ───────── */
+const estadoDecl = (e, P) => { const dp = docPeriodo(e, P), L = fechaLimite(S, e, P); const lim = L.fecha ? `límite ${fechaVE(L.fecha)}${L.origen === 'defecto' ? ' (por defecto)' : ''}` : 'sin fecha límite cargada';
+  if (dp.declarado) return `<span class="pill ok">DECLARADO</span> <span class="mini">${fechaVE(dp.declarado.fecha)} ${esc(dp.declarado.ref || '')}${L.fecha && dp.declarado.fecha > L.fecha ? ' · <b style="color:#9C0006">fuera de plazo</b>' : ''}</span> <button class="btn sec ch" data-a="declarar" data-pk="${P.pk}" data-per="${P.per}">Cambiar</button>`;
+  const d = L.fecha ? diffDays(hoyISO(), L.fecha) : null; const pill = P.hasta >= hoyISO() ? '<span class="pill ord">EN CURSO</span>' : d === null ? '<span class="pill pv">POR DECLARAR</span>' : d < 0 ? `<span class="pill er">VENCIDA HACE ${-d} DÍA(S)</span>` : d <= 5 ? `<span class="pill er">VENCE EN ${d} DÍA(S)</span>` : `<span class="pill pv">POR DECLARAR · ${d} DÍAS</span>`;
+  return `${pill} <span class="mini">${lim}</span> <button class="btn ch" data-a="declarar" data-pk="${P.pk}" data-per="${P.per}">Confirmar que se declaró</button>`; };
+ACC.declarar = (d) => { const e = emp(); const P = periodosDe(e, d.per).find((x) => x.pk === d.pk); const dp = docPeriodo(e, P); const act = dp.declarado || {};
+  abrirForm({ titulo: 'Declaración de ' + P.nombre, guardar: 'Confirmar declaración', v: { fecha: act.fecha || hoyISO(), ref: act.ref || '' }, aviso: '<div class="aviso in">Marque aquí cuando la declaración ya fue presentada en el portal del SENIAT. Así el sistema deja de avisar por este período.</div>',
+    campos: [{ k: 'fecha', l: 'Fecha en que se declaró', t: 'date', a: 'a6', req: true }, { k: 'ref', l: 'Nº de planilla o certificado', a: 'a6' }],
+    alGuardar: async (v) => { await Store.put('periodos', { ...dp, declarado: v }, true); toast('Declaración confirmada.'); },
+    eliminar: dp.declarado ? async () => { cerrarModal(); const c = { ...dp }; delete c.declarado; await Store.put('periodos', c); } : null }); };
+document.addEventListener('change', async (ev) => { const k = ev.target.dataset && ev.target.dataset.cal; if (!k) return; if (!esAdmin()) return toast('Solo el administrador puede cargar el calendario.'); const anio = ev.target.dataset.anio; const doc = { ...(S.config.get('cal_' + anio) || { id: 'cal_' + anio, fechas: {} }) }; doc.fechas = { ...(doc.fechas || {}) }; if (ev.target.value) doc.fechas[k] = ev.target.value; else delete doc.fechas[k]; await Store.put('config', doc, true); toast('Fecha guardada.'); });
+ACC.anioCal = (d) => { ST.tab.anioCal = d.y; pintar(); };
+VISTAS.calendario = (e) => {
+  const anio = ST.tab.anioCal || ST.per.slice(0, 4); const dig = digitoRif(e); const cal = (S.config.get('cal_' + anio) || {}).fechas || {}; const hoy = hoyISO();
+  const filas = Array.from({ length: 12 }, (_, i) => `${anio}-${p2(i + 1)}`).flatMap((m) => periodosDe(e, m)).map((P) => { const k = dig + '_' + (P.q ? 'E' : 'O') + '_' + P.pk; const L = fechaLimite(S, e, P); const r = resumenIVA(S, e, P);
+    return `<tr><td><b>${esc(P.nombre)}</b></td><td>${P.q ? 'IVA, retenciones de IVA e IGTF' : 'IVA'}</td><td><input type="date" data-cal="${k}" data-anio="${anio}" value="${esc(cal[k] || '')}" aria-label="Fecha límite de ${esc(P.nombre)}" ${esAdmin() ? '' : 'disabled'} style="border:1px solid #c5cbc5;border-radius:7px;padding:6px">${!cal[k] && L.origen === 'defecto' ? `<div class="nota">por defecto: ${fechaVE(L.fecha)}</div>` : ''}</td>${tdn(r.pagar)}<td>${P.desde > hoy ? '<span class="pill ord">FUTURO</span>' : estadoDecl(e, P)}</td></tr>`; }).join('');
+  return tituloVista('Calendario SENIAT', `${e.nombre} · RIF terminado en ${dig} · año ${anio}`, [-1, 0, 1].map((n) => { const a = String(+ST.per.slice(0, 4) + n); return `<button class="btn ${a === anio ? '' : 'sec'}" data-a="anioCal" data-y="${a}">${a}</button>`; }).join(''))
+    + `<div class="aviso in">Copie aquí las fechas del calendario oficial del SENIAT para el RIF terminado en <b>${dig}</b>. ${esEspecial(e, ST.per) ? 'Como contribuyente especial tiene dos fechas por mes (una por quincena).' : 'Como contribuyente ordinario declara el IVA una vez al mes; si no carga fecha, el sistema usa el día 15 del mes siguiente.'} Las fechas quedan guardadas para todas las empresas con el mismo dígito y condición. El sistema avisa 10 días antes y marca en rojo las vencidas.</div>
+    <div class="tw"><table><thead><tr><th>Período</th><th>Qué se declara</th><th>Fecha límite (calendario SENIAT)</th><th class="r">IVA estimado</th><th>Estado</th></tr></thead><tbody>${filas}</tbody></table></div>`;
+};
+
+/* ───────── ESTADO DE RESULTADOS ───────── */
+ACC.editER = () => { const e = emp(); const x = estadoResultados(S, e, ST.per); const d = x.doc; const g = d.gastos || {};
+  abrirForm({ titulo: 'Datos para el estado de resultados · ' + nombreMes(ST.per), v: { invIni: x.invIni, invFin: n0(d.invFin), otrosIng: n0(d.otrosIng), ...Object.fromEntries(GASTOS.map(([k]) => ['g_' + k, n0(g[k])])) },
+    aviso: '<div class="aviso in">Las ventas y las compras salen de los libros, y los gastos pagados por banco salen del estado de cuenta clasificado. Aquí solo va lo que el sistema no puede saber: inventarios y gastos pagados en efectivo o por otra vía.</div>',
+    campos: [{ t: 'sec', l: 'Inventario de mercancía (a costo, sin IVA)' }, { k: 'invIni', l: 'Inventario inicial del mes', t: 'num', a: 'a6', ay: 'Se propone el inventario final del mes anterior.' }, { k: 'invFin', l: 'Inventario final del mes', t: 'num', a: 'a6' }, { t: 'sec', l: 'Otros ingresos' }, { k: 'otrosIng', l: 'Otros ingresos del mes', t: 'num', a: 'a6' },
+      { t: 'sec', l: 'Gastos NO pagados por el banco (efectivo, divisas, otra cuenta)' }, ...GASTOS.map(([k, l]) => ({ k: 'g_' + k, l, t: 'num', a: 'a6' }))],
+    alGuardar: async (v) => { await Store.put('periodos', { id: 'er_' + e.id + '_' + ST.per, emp: e.id, per: ST.per, tipo: 'ER', invIni: v.invIni, invFin: v.invFin, otrosIng: v.otrosIng, gastos: Object.fromEntries(GASTOS.map(([k]) => [k, v['g_' + k]])) }, true); toast('Datos guardados.'); } }); };
+VISTAS.resultados = (e) => {
+  const x = estadoResultados(S, e, ST.per), a = estadoResultados(S, e, addMes(ST.per, -1)); const pc = (n) => (x.ventas ? bs(n / x.ventas * 100) + ' %' : '');
+  const f = (l, n, cls = '', m = true) => `<tr class="${cls}"><td>${esc(l)}</td><td class="r">${bs(n)}</td><td class="r">${m ? pc(n) : ''}</td></tr>`;
+  const sug = []; if (x.margenBruto !== null && x.doc.invFin !== undefined) { if (x.margenBruto < 15) sug.push(`El margen bruto es de ${bs(x.margenBruto)} %: es bajo para una ferretería. Revise precios de venta, descuentos y si el inventario final está completo.`); if (x.neta < 0) sug.push('El mes cierra con pérdida. Revise los gastos más altos y si hay ventas sin registrar en los Reportes Z.'); if (a.ventas && x.ventas < a.ventas * 0.85) sug.push(`Las ventas bajaron ${bs((1 - x.ventas / a.ventas) * 100)} % frente al mes anterior.`); const gm = [...x.gastos].sort((p, q) => q.total - p.total)[0]; if (gm && gm.total > 0) sug.push(`El gasto más alto es "${gm.l}" con Bs ${bs(gm.total)} (${pc(gm.total)} de las ventas).`); }
+  return tituloVista('Estado de resultados', `Resultado gerencial del mes, sin IVA · ${e.nombre} · ${nombreMes(ST.per)}`, `<button class="btn" data-a="editER">Cargar inventarios y gastos</button><button class="btn sec" data-a="ir" data-v="bancos">Clasificar gastos del banco</button><button class="btn sec" data-a="imprimir">Imprimir / PDF</button>`)
+    + (x.faltan.length ? `<div class="aviso pv"><b>Para que el resultado sea confiable falta:</b> ${esc(x.faltan.join('; '))}.</div>` : '')
+    + `<div class="tw" style="max-width:820px"><table class="res"><tbody><tr class="s"><td>${esc(e.razon)} · ${esc(cap(nombreMes(ST.per)))}</td><td class="r">Bs</td><td class="r">% de ventas</td></tr>
+      ${f('Ventas netas (libro de ventas, sin IVA)', x.ventas)}${f('Otros ingresos', x.otrosIng)}${f('(+) Inventario inicial', x.invIni, '', false)}${f('(+) Compras netas (libro de compras, sin IVA)', x.compras, '', false)}${f('(−) Inventario final', x.invFin, '', false)}${f('Costo de ventas', x.costo, 'tot')}${f('UTILIDAD BRUTA', x.bruta, 'tot')}
+      <tr class="s"><td>GASTOS DE OPERACIÓN</td><td class="r"></td><td class="r"></td></tr>${x.gastos.map((g) => `<tr><td>${esc(g.l)}<div class="nota">banco Bs ${bs(g.banco)} + fuera del banco Bs ${bs(g.manual)}</div></td><td class="r">${bs(g.total)}</td><td class="r">${pc(g.total)}</td></tr>`).join('')}${f('Total gastos de operación', x.totalGastos, 'tot')}
+      <tr class="g"><td>${x.neta >= 0 ? 'UTILIDAD' : 'PÉRDIDA'} DEL MES (antes de impuesto sobre la renta)</td><td class="r">${bs(x.neta)}</td><td class="r">${pc(x.neta)}</td></tr></tbody></table></div>
+    <div class="card" style="margin-top:16px;max-width:820px"><h3>Lectura del resultado</h3><div class="parr">${(sug.length ? sug : ['Cargue el inventario final y clasifique los gastos del banco para obtener el análisis del mes.']).map((t) => `<p>${esc(t)}</p>`).join('')}<p class="mini">Es un resultado gerencial para tomar decisiones. No incluye depreciación, diferencial cambiario ni ajustes contables; el estado financiero formal lo prepara la contadora.</p></div></div>`;
+};
+
 /* ───────── BANCOS ───────── */
-const CATS = [['', 'Sin clasificar'], ['PROVEEDOR', 'Pago a proveedor'], ['IVA', 'SENIAT · IVA'], ['RETENCIONES', 'SENIAT · retenciones'], ['IGTF', 'SENIAT · IGTF'], ['VENTAS', 'Ingreso por ventas'], ['COMISION', 'Comisión bancaria'], ['OTRO', 'Otro']];
+const CATS = [['', 'Sin clasificar'], ['PROVEEDOR', 'Pago a proveedor'], ['IVA', 'SENIAT · IVA'], ['RETENCIONES', 'SENIAT · retenciones'], ['IGTF', 'SENIAT · IGTF'], ['VENTAS', 'Ingreso por ventas'], ['NOMINA', 'Gasto · nómina'], ['ALQUILER', 'Gasto · alquiler'], ['SERVICIOS', 'Gasto · servicios'], ['COMISION', 'Gasto · comisión bancaria'], ['IMPUESTOS', 'Gasto · impuestos municipales y otros'], ['MANTENIMIENTO', 'Gasto · mantenimiento'], ['GASTO', 'Gasto · otros'], ['OTRO', 'Otro (no es gasto)']];
 async function leerHoja(file) { await cargarScript(CDN.xlsx); const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false }); return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }
 async function guardarLote(col, docs) { for (let i = 0; i < docs.length; i += 40) await Promise.all(docs.slice(i, i + 40).map((d) => Store.put(col, d, true))); pintar(); }
 document.addEventListener('change', async (ev) => {
