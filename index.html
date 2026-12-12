@@ -189,11 +189,11 @@ const signo = (t) => (t === 'NC' ? -1 : 1);
 
 /* ───────── Empresas, condición y períodos ───────── */
 const EMPRESAS_INI = [
-  { id: 'esquina', nombre: 'La Esquina del Constructor', razon: 'INVERSIONES LA ESQUINA DEL CONSTRUCTOR, C.A', rif: 'J-40239921-9', dir: 'CR 5TA ESQUINA CALLE 10 EDIF ABBOUD PISO P/B LOCAL 4 Y 5 SECTOR LA ARENOSA, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }, { desde: '2026-11', cond: 'ORDINARIO' }], sedes: [], orden: 1 },
-  { id: 'centro', nombre: 'Fermil Centro', razon: 'INVERSIONES FERMIL CENTRO, C.A', rif: 'J-40816397-7', dir: 'AV UNDA ENTRE CARRERAS 10 Y 11 LOCAL S/N BARRIO MATURIN, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }], sedes: [], orden: 2 },
-  { id: 'fermil', nombre: 'Inversiones Fermil', razon: 'INVERSIONES FERMIL, C.A', rif: 'J-40025035-8', dir: 'CTRA NACIONAL VIA BARINAS CALLE 1 LOCAL S/N BARRIO BRISAS DE COROMOTO, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }], sedes: [], orden: 3 },
+  { id: 'esquina', nombre: 'La Esquina del Constructor', razon: 'INVERSIONES LA ESQUINA DEL CONSTRUCTOR, C.A', rif: 'J-40239921-9', dir: 'CR 5TA ESQUINA CALLE 10 EDIF ABBOUD PISO P/B LOCAL 4 Y 5 SECTOR LA ARENOSA, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }, { desde: '2026-11', cond: 'ORDINARIO' }], sedes: [], maquinas: ['ÚNICA'], factIni: { 'ÚNICA': '023511' }, orden: 1 },
+  { id: 'centro', nombre: 'Fermil Centro', razon: 'INVERSIONES FERMIL CENTRO, C.A', rif: 'J-40816397-7', dir: 'AV UNDA ENTRE CARRERAS 10 Y 11 LOCAL S/N BARRIO MATURIN, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }], sedes: [], maquinas: ['Z7C7041022', 'CAJA-1'], factIni: { Z7C7041022: '00013889', 'CAJA-1': '019160' }, orden: 2 },
+  { id: 'fermil', nombre: 'Inversiones Fermil', razon: 'INVERSIONES FERMIL, C.A', rif: 'J-40025035-8', dir: 'CTRA NACIONAL VIA BARINAS CALLE 1 LOCAL S/N BARRIO BRISAS DE COROMOTO, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }], sedes: [], maquinas: ['Z7C0037834'], factIni: { Z7C0037834: '00019960' }, orden: 3 },
   { id: 'hotel', nombre: 'Hotel Brisas Colonial', razon: 'HOTEL BRISAS COLONIAL, C.A.', rif: 'J-40584545-7', dir: 'CTRA NACIONAL VIA BARINAS LOCAL S/N BARRIO BRISAS DE COROMOTO, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ORDINARIO' }], sedes: [], abreDomingo: true, sinExentos: true, orden: 4 },
-  { id: 'biscucuy', nombre: 'Ferreagro Fermil Biscucuy', razon: 'FERREAGRO FERMIL BISCUCUY, C.A', rif: 'J-50096035-2', dir: 'AV BOLIVAR ENTRE CALLES PAEZ Y NEGRO PRIMERO CASA S/N SECTOR CENTRO, BISCUCUY, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }, { desde: '2026-11', cond: 'ORDINARIO' }], sedes: ['Ferreagro', 'Ingco (sucursal)'], orden: 5 },
+  { id: 'biscucuy', nombre: 'Ferreagro Fermil Biscucuy', razon: 'FERREAGRO FERMIL BISCUCUY, C.A', rif: 'J-50096035-2', dir: 'AV BOLIVAR ENTRE CALLES PAEZ Y NEGRO PRIMERO CASA S/N SECTOR CENTRO, BISCUCUY, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }, { desde: '2026-11', cond: 'ORDINARIO' }], sedes: [], maquinas: ['Z7C0024685'], factIni: { Z7C0024685: '00030243' }, orden: 5 },
   { id: 'oriente', nombre: 'Fermil Oriente', razon: 'FERMIL ORIENTE, C.A', rif: 'J-50810948-1', dir: 'AV FERNANDEZ PADILLA ENTRE CALLE ROYAL Y PLANTA DE HIELO, EL TIGRITO, ANZOATEGUI', hist: [{ desde: '2000-01', cond: 'ORDINARIO' }], sedes: [], orden: 6 },
 ];
 function condEn(e, per) {
@@ -346,7 +346,7 @@ function zDe(S, e) { return lista(S.ventas).filter((d) => d.emp === e.id && d.ti
 // Sugerencia para el próximo Z de una máquina: número siguiente, factura inicial = última + 1, fecha siguiente
 function proximoZ(S, e, maq) {
   const z = zDe(S, e).filter((d) => !maq || d.maq === maq).sort((a, b) => (soloNum(a.nz) || 0) - (soloNum(b.nz) || 0) || a.fecha.localeCompare(b.fecha));
-  if (!z.length) return null;
+  if (!z.length) { const fi = e.factIni || {}; const k = maq && fi[maq] ? maq : Object.keys(fi)[0]; if (!k || (maq && fi[maq] === undefined && zDe(S, e).some((d) => d.maq === k))) return null; return { maq: maq || k, sede: '', nz: '', desde: fi[k], fecha: (e.inicio || hoyISO().slice(0, 7)) + '-01', anterior: null, inicial: true }; }
   const u = z[z.length - 1]; const nz = soloNum(u.nz), h = soloNum(u.hasta);
   let f = addDays(u.fecha, 1); if (!e.abreDomingo && dow(f) === 0) f = addDays(f, 1);
   return { maq: u.maq, sede: u.sede || '', nz: nz !== null ? String(nz + 1).padStart(String(u.nz).length, '0') : '', desde: h !== null ? String(h + 1).padStart(String(u.hasta).length, '0') : '', fecha: f, anterior: u };
@@ -480,6 +480,10 @@ function detectarEmpresa(texto, empresas) {
   const T = sinAc(texto).toUpperCase(); const dig = (s) => (String(s).match(/\d/g) || []).join(''); const found = new Set();
   for (const m of T.matchAll(/\b[JGVEPC][\s\-~:.]*((?:\d[\s\-]?){8,9})\b/g)) { const d = dig(m[1]); if (d.length === 9) found.add(d); }
   for (const d of found) { const ex = empresas.filter((t) => dig(t.rif) === d); if (ex.length) return ex[0].id; const cerca = empresas.filter((t) => distancia(dig(t.rif), d) <= 1); if (cerca.length === 1) return cerca[0].id; }
+  for (const m of T.matchAll(/(?:\d[\s\-]{0,2}){9}/g)) { const d = dig(m[0]); const cerca = empresas.filter((t) => distancia(dig(t.rif), d) <= 1); if (cerca.length === 1) return cerca[0].id; }
+  { const palabras = T.split(/[^A-Z0-9]+/).filter((x) => x.length >= 5); const COMUN = new Set(['INVERSIONES', 'FERMIL', 'GRUPO']); let mejor = null, empate = false;
+    for (const t of empresas) { const toks = sinAc(t.razon || t.nombre).toUpperCase().split(/[^A-Z0-9]+/).filter((x) => x.length >= 6 && !COMUN.has(x)); if (!toks.length) continue; const n = toks.filter((k) => palabras.some((w) => Math.abs(w.length - k.length) <= 2 && distancia(w, k) <= (k.length >= 9 ? 3 : k.length >= 7 ? 1 : 0))).length; if (n >= 2 || (n === toks.length && toks.some((k) => k.length >= 7))) { if (!mejor || n > mejor.n) { mejor = { id: t.id, n }; empate = false; } else if (n === mejor.n) empate = true; } }
+    if (mejor && !empate) return mejor.id; }
   const hits = empresas.filter((t) => { const toks = sinAc(t.razon || t.nombre).toUpperCase().replace(/\bC\.?A\.?\b|\bINVERSIONES\b/g, ' ').split(/[^A-Z0-9]+/).filter((x) => x.length >= 4); return toks.length && toks.every((x) => T.includes(x)); });
   return hits.length === 1 ? hits[0].id : null;
 }
@@ -500,6 +504,17 @@ function leerA(L, A) {
     const iR = L.findIndex((l, k) => k > iTrib && /BI\s*R\s*[O0]?8/i.test(l)); if (iR >= 0) { const n8 = ultimo(L[iR].split(/IVA|TVA|1VA/i)[0]); if (n8 > 0) A.mixto = true; }
     if (iNC >= 0 && iNC > iTrib) { const j = L.findIndex((l, k) => k > iNC && /BI\s*G\s*16/i.test(l)); if (j >= 0) { const m = L[j].match(reBI); if (m) { sube(A.NB, numsOCR(m[1])[0]); sube(A.NI, numsOCR(m[2])[0]); } } }
   }
+  // Lectura tolerante por zonas (tickets fotografiados): cualquier monto en una línea de alícuota 16 % es candidato a base o IVA
+  let zona = 'v';
+  for (const l of L) { const u = sinAc(l);
+    if (/Cr.dito\s+y\s*\/?o|Devoluc/i.test(u)) { zona = 'nc'; continue; }
+    if (/GRANDES|ltimos\s+Doc|Descuentos\s+Por|Anulaciones|Incrementos/i.test(u)) { zona = 'x'; continue; }
+    if (zona === 'x') continue;
+    if (/1\s?6\s*[,.]\s*0{1,2}\s*.?\s*=/.test(u) && !/IGT/i.test(u)) for (const n of numsOCR(u.replace(/^.*?=/, '').replace(/[A-Za-z]+\s*[A-Z]?\s*1\s?6\s*[,.]\s*0{1,2}\s*.?\s*=/g, ' '))) if (n > 0.5) { if (zona === 'v') { sube(A.B, n, 0.6); sube(A.I, n, 0.6); } else { sube(A.NB, n, 0.6); sube(A.NI, n, 0.6); } }
+    if (zona === 'v' && /^\W*.?.?[xk<]?entos\s*=\s*[\d.,\s]+$/i.test(u) && /^\W*E/i.test(u)) sube(A.E, ultimo(u));
+    if (zona === 'v' && /dito/i.test(u) === false) { const n = primeros(u); for (let i = 0; i + 1 < n.length; i++) if (n[i] > 10 && Math.abs(n[i + 1] - n[i] * 0.16) <= 0.1) { sube(A.B, n[i], 1); sube(A.I, n[i + 1], 1); } }
+  }
+  for (const l of L) { const u = sinAc(l); let m = u.match(/aciones\s+del:?\s*(\d{2}[\/\-.]\d{2}[\/\-.]\d{4})/i); if (m) sube(A.F, fmtFecha(m[1]), 2); m = u.match(/\bno\.?\s*:\s*0*(\d{3,6})\s*$/i); if (m) sube(A.Z, +m[1]); m = u.match(/[Cc]ontador\s+de\s+Factura:?\s*0*(\d{3,8})\s*$/); if (m) sube(A.UF, +m[1]); m = u.match(/Facturas\s+desde\s+la.{0,14}\s0*(\d{1,5})\s*$/i); if (m) sube(A.NF, +m[1]); }
   for (const l of L) if (/^\W*Suma\b/i.test(l)) { const n = primeros(l); if (n.length >= 2) { sube(A.SB, n[0]); sube(A.SI, n[1]); } }
   for (const l of L) if (/VENTA\s+BRUTA/i.test(l)) sube(A.BR, ultimo(l));
   for (const l of L) { if (/^\W*\d{2}\s+Efectivo.*?([\d.,\s]+)$/i.test(l) || /^\W*\d{2}\s+T\.?\s*D[eé]bito.*?([\d.,\s]+)$/i.test(l)) A.pagos.push(ultimo(l)); }
@@ -541,31 +556,38 @@ function leerB(L, A) {
       for (const l of L.slice(k, k + 4)) { const m = l.match(/FECHA:?\s*(\d{2}[\-\/.]\d{2}[\-\/.]\d{4})/i); if (m) { sube(A.F, fmtFecha(m[1])); break; } }
     }
     const uf = L[k].match(/ULTIMA\s+FACTURA\s+0*(\d+)/i); if (uf) sube(A.UF, +uf[1]);
-    if (/IGTF/i.test(L[k])) { const v = ultimo(L[k]); if (v !== null) A.igtf.push(v); }
+    if (/^\W*REPORTE\s+\S{0,3}\s*[:.]/i.test(L[k]) && k < 30) { const m = L[k].match(/0*(\d{3,6})\s*$/); if (m) sube(A.Z, +m[1]); }
+    if (k < 30 && !A.fechaB) { const m = L[k].match(/^\W*FECHA:?\s*(\d{2}[\-\/.]\d{2}[\-\/.]\d{4})\s+HORA/i); if (m) { A.fechaB = 1; sube(A.F, fmtFecha(m[1])); } }
+    { const m = L[k].match(/FACT\s+DEL\s+D[I1]A\D{0,10}?0*(\d{1,5})\s*$/i); if (m) sube(A.NF, +m[1]); }
+    if (/^\W*IGTF\s+VENTA/i.test(L[k])) { const v = ultimo(L[k].replace(/\([^)]*\)/, ' ')); if (v !== null) A.igtfM.push(v); }
+    if (/^\W*BI\s+IGTF/i.test(L[k])) { const v = ultimo(L[k].replace(/\([^)]*\)/, ' ')); if (v !== null) A.igtfB.push(v); }
     for (const tk of L[k].split(/\s+/)) if (/^[Z2][7T][C0G]\d{7}$/i.test(tk)) A.serial.push('Z7C' + tk.slice(3));
   }
 }
-function leerZ(textos, empresas, maquinasConocidas = []) {
+function leerZ(textos, empresas, maquinasConocidas = [], nombre = '') {
   const arr = Array.isArray(textos) ? textos : [textos]; const todo = arr.join('\n');
-  const esA = /RESUMEN\s+TRIBUTADOS|VENTA\s+BRUTA\s+DIARIA/i.test(todo), esB = /SUBTTL\s+VENTA|MEDIOS\s+DE\s+PAGO/i.test(todo);
+  const plano = sinAc(todo); const esB = /SUBTTL\s+VENTA|MEDIOS\s+DE\s+PAGO|TOTAL\s+GAVETA/i.test(plano), esA = !esB && /RESUMEN\s+TRIBUTADOS|BRUTA\s+DIARIA|Totales\s+Por\s+Base|Tributados/i.test(plano);
   if (!esA && !esB) return null;
-  const A = { B: voto(), I: voto(), T: voto(), E: voto(), NB: voto(), NI: voto(), NT: voto(), SB: voto(), SI: voto(), BR: voto(), SUBS: voto(), F: voto(), Z: voto(), UF: voto(), NF: voto(), pagos: [], serial: [], igtf: [], mixto: false };
-  for (const t of arr) { const L = t.split(/\r?\n/); if (esA) leerA(L, A); else leerB(L, A); }
-  const e = masVotado(A.E) ?? 0;
+  const A = { B: voto(), I: voto(), T: voto(), E: voto(), NB: voto(), NI: voto(), NT: voto(), SB: voto(), SI: voto(), BR: voto(), SUBS: voto(), F: voto(), Z: voto(), UF: voto(), NF: voto(), pagos: [], serial: [], igtf: [], igtfM: [], igtfB: [], mixto: false };
+  for (const t of arr) { A.fechaB = 0; const L = t.split(/\r?\n/); if (esA) leerA(L, A); else leerB(L, A); }
+  let e = masVotado(A.E) ?? 0; { const refs = [...A.SUBS.keys(), ...A.B.keys(), ...A.T.keys()]; const mx = refs.length ? Math.max(...refs) : 0; if (e > 0 && Number.isInteger(e) && mx > 0 && e > mx) e = r2(e / 100); }
   if (esA) { for (const [v, n] of A.SB) sube(A.B, r2(v - e), n); for (const [v, n] of A.SI) sube(A.I, v, n); for (const [v, n] of A.BR) sube(A.B, r2(v - e), n); } else for (const [v, n] of A.SUBS) sube(A.B, v, n);
   const soft = voto(); for (const p of A.pagos) sube(soft, p);
   const r = resolver(A.B, A.I, A.T, e, soft); const avisos = []; let base = null, iva = null, confianza = 'baja';
   if (r) { base = r.b; iva = r.i; confianza = r.tipos >= 3 ? 'alta' : r.tipos === 2 ? 'media' : 'baja'; avisos.push(confianza === 'alta' ? 'Las cifras cuadran: el IVA es el 16 % de la base y el total coincide.' : 'Algunas cifras se reconstruyeron por cálculo porque la imagen estaba borrosa: compárelas con el ticket.'); }
   else { base = masVotado(A.B, 'mayor'); if (base !== null) { iva = r2(base * 0.16); avisos.push('Solo se leyó con claridad la base imponible; el IVA se calculó como el 16 % de esa base. Compare ambos montos con el ticket.'); } else { iva = masVotado(A.I, 'mayor'); if (iva !== null) { base = r2(iva / 0.16); avisos.push('Solo se leyó el IVA; la base se calculó a partir de él. Compare con el ticket.'); } } }
+  let ex = e; if (base !== null && iva !== null) for (const t of A.T.keys()) { const e2 = r2(t - base - iva); if (e2 >= 0 && e2 !== ex && e2 < base * 0.5 && (A.E.has(e2) || (ex > 0 && distancia(String(Math.round(e2 * 100)), String(Math.round(ex * 100))) <= 2))) { ex = e2; avisos.push('Las ventas exentas se ajustaron para que cuadren con el total del ticket: verifíquelas.'); break; } }
   const nb = resolver(A.NB, A.NI, A.NT, 0); const nc = nb && nb.b > 1 && nb.i > 0 ? nb : null;
   if (nc) avisos.push(`Este Z trae notas de crédito por Bs ${money(nc.t)}: adjunte la factura original y la nota de crédito.`);
   if (A.mixto) avisos.push('Este Z incluye ventas a alícuota reducida (8 %): regístrelas aparte.');
-  const fecha = masVotado(A.F), z = masVotado(A.Z, 'mayor'), uf = masVotado(A.UF, 'mayor'), nf = masVotado(A.NF, 'mayor');
+  const fecha = masVotado(A.F), uf = masVotado(A.UF, 'mayor'), nf = masVotado(A.NF, 'mayor'); let z = masVotado(A.Z, 'mayor');
+  const zArch = (String(nombre).match(/Z[\s_\-]*0*(\d{2,6})(?!\d)/i) || [])[1]; if (zArch && +zArch !== z) { if (z !== null) avisos.push(`El número de Z se tomó del nombre del archivo (${zArch}); en la imagen se leyó ${z}.`); z = +zArch; }
+  const igm = (arr2) => { const c = new Map(); arr2.forEach((v) => sube(c, v)); return masVotado(c, 'mayor') || 0; };
   let maq = null; for (const k of maquinasConocidas) if (A.serial.some((s) => distancia(s.toUpperCase(), String(k).toUpperCase()) <= 2)) { maq = k; break; }
   if (!maq && A.serial.length) { const c = new Map(); A.serial.forEach((s) => sube(c, s)); maq = [...c.entries()].sort((a, b) => b[1] - a[1])[0][0]; }
   let desde = null, hasta = null; if (uf !== null) { hasta = String(uf).padStart(8, '0'); if (nf && nf > 0 && uf >= nf) desde = String(uf - nf + 1).padStart(8, '0'); }
   return { clase: 'Z', emp: detectarEmpresa(todo, empresas), confianza, aviso: avisos.join(' '),
-    campos: { fecha: fecha && validISO(fecha) ? fecha : null, nz: z !== null ? String(z).padStart(4, '0') : null, maq, desde, hasta, exento: e, base, iva, ncBase: nc ? nc.b : 0, ncIva: nc ? nc.i : 0 } };
+    campos: { fecha: fecha && validISO(fecha) && Math.abs(+fecha.slice(0, 4) - +hoyISO().slice(0, 4)) <= 1 ? fecha : null, nz: z !== null ? String(z).padStart(4, '0') : null, maq, desde, hasta, exento: ex, base, iva, ncBase: nc ? nc.b : 0, ncIva: nc ? nc.i : 0, igtf: igm(A.igtfM), igtfBase: igm(A.igtfB), nFact: nf || null } };
 }
 const NUMRE = /-?\d{1,3}(?:\.\d{3})*,\d{1,2}|-?\d+,\d{1,2}/g;
 const numsVE = (s) => (s.match(NUMRE) || []).map((x) => num(x));
@@ -615,9 +637,18 @@ function leerDocCompra(t, tipo, empresas) {
   return { clase: 'COMPRA', emp: mia ? mia.id : null, confianza: ok ? 'media' : 'baja', aviso: ok ? 'Revise el número de factura y el proveedor antes de guardar.' : 'La lectura de este documento es parcial: complete o corrija los campos viendo la imagen.',
     campos: { tipo, fecha: aISO(fechaTxt), rif: prov, prov: nombre, num: numero, control, afect, exento, base: base ?? (total !== null && iva !== null ? r2(total - iva - exento) : null), iva: iva ?? (base !== null ? r2(base * 0.16) : null) } };
 }
-function leerDocumento(textos, empresas, maquinas) {
+function leerNCFiscal(t, empresas) {
+  const plano = t.replace(/\s+/g, ' '); const g = (re) => { const m = plano.match(re); return m ? m[1] : null; };
+  if (!/NOTA\s+DE\s+CR[EÉ]DITO/i.test(plano) || !/DEVOLUCION|#?FAC:/i.test(plano)) return null;
+  const R = rifsDe(t); const propios = new Set(empresas.map((x) => rifKey(x.rif))); const mio = R.find((r) => propios.has(rifKey(r))); if (!mio) return null;
+  let base = num(g(/B[I1l]\s*[G6]?\s*\(?\s*1?6[,.]00.{0,3}?\s*(?:Bs\.?|Ds)?\s*([\d.]+,\d{2})/i)), iva = num(g(/[I1l][VU]A\s*[G6]?\s*\(?\s*1?6[,.]00.{0,3}?\s*(?:Bs\.?|Ds)?\s*([\d.]+,\d{2})/i)); const tot = num(g(/(?:DEVOLUCION|TOTAL)\s*(?:Bs\.?)?\s*([\d.]+,\d{2})/i));
+  if (base !== null && iva === null) iva = r2(base * 0.16); if (base === null && tot !== null) { base = r2(tot / 1.16); iva = r2(tot - base); }
+  return { clase: 'NC_FISCAL', emp: empresas.find((x) => rifKey(x.rif) === rifKey(mio)).id, confianza: base !== null ? 'media' : 'baja', aviso: '', campos: { fecha: aISO((g(/NOTA\s+DE\s+CR[EÉ]DITO:?\s*\d+\s*FECHA:?\s*(\d{2}[\-\/]\d{2}[\-\/]\d{4})/i) || g(/FECHA:?\s*(\d{2}[\-\/]\d{2}[\-\/]\d{4})/i) || '').replace(/-/g, '/')), num: g(/NOTA\s+DE\s+CR[EÉ]DITO:?\s*0*(\d+)/i), afect: g(/#?FAC:?\s*0*(\d+)/i), base, iva, maq: (t.match(/\bZ[7T][C0G]\d{7}\b/i) || [])[0] || null } };
+}
+function leerDocumento(textos, empresas, maquinas, nombre = '') {
   const arr = Array.isArray(textos) ? textos : [textos]; const todo = arr.join('\n');
-  const z = leerZ(arr, empresas, maquinas); if (z) return z;
+  const z = leerZ(arr, empresas, maquinas, nombre); if (z) return z;
+  for (const t of arr) { const n = leerNCFiscal(t, empresas); if (n) return n; }
   const cl = clasificarTexto(todo);
   if (cl === 'RET_IVA') return leerRetIVA(todo, empresas);
   if (cl === 'FAC' || cl === 'NC' || cl === 'ND') return leerDocCompra(todo, cl, empresas);
@@ -648,7 +679,7 @@ function leerEstadoCuenta(filas) {
 function candidatosPago(S, mov) {
   if (!mov.debito) return [];
   return lista(S.compras).filter((d) => d.emp === mov.emp && d.tipo === 'FAC' && (d.pago || 'PENDIENTE') === 'PENDIENTE')
-    .map((d) => ({ d, neto: r2(n0(d.exento) + n0(d.base) + n0(d.iva) - n0(d.retMonto)) }))
+    .map((d) => ({ d, neto: r2(n0(d.exento) + n0(d.base) + n0(d.iva) - n0(d.retMonto) - n0(d.islrMonto)) }))
     .filter((x) => Math.abs(x.neto - mov.debito) <= Math.max(0.05, mov.debito * 0.001) && d0(x.d.fecha, mov.fecha))
     .map((x) => x.d);
 }
@@ -684,7 +715,7 @@ if (typeof module !== 'undefined') module.exports = { fechaLimite, alertasCalend
 // Al subir el sistema a internet se pega aquí la configuración de Firebase. Con null funciona en MODO DE PRUEBA (datos solo en este navegador).
 const FB_CONFIG = { apiKey: "AIzaSyBwQlWtk23peLfFouSLxJV4HNsZOdhJGk4", authDomain: "control-fiscal-fermil-8cf33.firebaseapp.com", projectId: "control-fiscal-fermil-8cf33", storageBucket: "control-fiscal-fermil-8cf33.firebasestorage.app", messagingSenderId: "966112462370", appId: "1:966112462370:web:8127372660dd828270ec7b" };
 const ADMINS = ['administracionfermil@gmail.com'];
-const VERSION = '1.1';
+const VERSION = '1.2';
 
 const S = { empresas: new Map(), ventas: new Map(), compras: new Map(), ret: new Map(), banco: new Map(), periodos: new Map(), config: new Map() };
 const COLS_PER = ['ventas', 'compras', 'ret', 'banco'];
@@ -707,7 +738,8 @@ const Store = {
       this.idb = await new Promise((ok, mal) => { const r = indexedDB.open('fermil-fiscal', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error); });
       await new Promise((ok, mal) => { const tx = this.idb.transaction('kv').objectStore('kv').openCursor(); tx.onsuccess = () => { const c = tx.result; if (!c) return ok(); const [col, id] = String(c.key).split('/'); if (S[col]) S[col].set(id, c.value); c.continue(); }; tx.onerror = () => mal(tx.error); });
     } catch { this.idb = null; this.sinDisco = true; }
-    if (!S.empresas.size) for (const e of EMPRESAS_INI) await this.put('empresas', { ...e, inicio: hoyISO().slice(0, 7), excIni: 0, retIni: 0, maquinas: [] }, true);
+    if (!S.empresas.size) for (const e of EMPRESAS_INI) await this.put('empresas', { excIni: 0, retIni: 0, maquinas: [], ...e, inicio: hoyISO().slice(0, 7) }, true);
+    await this.migrar();
   },
   _kv(modo) { return this.idb.transaction('kv', modo).objectStore('kv'); },
   async put(col, doc, silencio) {
@@ -751,9 +783,12 @@ const Store = {
     if (ST.errorAcceso) return;
     const u = S.config.get('usuarios') || {}; const esAdmin = ADMINS.includes(ST.user) || (u.roles || {})[ST.user] === 'admin';
     ST.rol = esAdmin ? 'admin' : 'operador'; ST.nombre = (u.nombres || {})[ST.user] || ST.user;
-    if (!S.empresas.size && esAdmin) for (const e of EMPRESAS_INI) await this.put('empresas', { ...e, inicio: hoyISO().slice(0, 7), excIni: 0, retIni: 0, maquinas: [] }, true);
+    if (!S.empresas.size && esAdmin) for (const e of EMPRESAS_INI) await this.put('empresas', { excIni: 0, retIni: 0, maquinas: [], ...e, inicio: hoyISO().slice(0, 7) }, true);
+    if (esAdmin) await this.migrar();
     ST.listo = true; arrancar();
   },
+  // Completa datos nuevos de las empresas ya creadas (seriales y factura inicial de cada máquina)
+  async migrar() { for (const ini of EMPRESAS_INI) { const e = S.empresas.get(ini.id); if (e && ini.factIni && !e.factIni) await this.put('empresas', { ...e, factIni: ini.factIni, maquinas: [...new Set([...(ini.maquinas || []), ...(e.maquinas || [])])] }, true); } },
   // Trae meses más antiguos cuando se consulta un período anterior al cargado
   ampliar(per) { if (this.modo !== 'firebase' || per >= this.desde) return; this.desde = addMes(per, -1); this.subs.forEach((f) => f()); this.subs = []; for (const c of COLS_PER) S[c].clear(); ST.listo = false; this.suscribir(); },
 };
@@ -999,7 +1034,7 @@ function formCompra(e, tipo, d, extra = {}) {
   const v = d ? { ...d } : { tipo, emp: e.id, fecha: hoyISO(), rif: '', prov: '', num: '', control: '', afect: '', exento: 0, base: 0, alic: 16, iva: 0, retPct: 75, retMonto: 0, comp: '', fechaRet: '', pago: 'PENDIENTE', fechaPago: '', refPago: '', ...extra.campos };
   if (!v.per) { v.per = v.fecha.slice(0, 7) > ST.per ? v.fecha.slice(0, 7) : ST.per; v.q = v.fecha.slice(0, 7) === v.per ? qDeFecha(v.fecha) : 1; } if (extra.sop) v.sop = extra.sop;
   const esp = esEspecial(e, v.per); if (!esp && !d) v.retPct = 0; if (d && d.retPct === undefined) v.retPct = n0(d.retMonto) && n0(d.iva) ? Math.round(n0(d.retMonto) / n0(d.iva) * 100) : 0;
-  v.total = r2(n0(v.exento) + n0(v.base) + n0(v.iva)); v.neto = r2(v.total - n0(v.retMonto));
+  v.total = r2(n0(v.exento) + n0(v.base) + n0(v.iva)); v.neto = r2(v.total - n0(v.retMonto) - n0(v.islrMonto));
   const pv = proveedores();
   const campos = [{ k: 'fecha', l: 'Fecha de la factura', t: 'date', a: 'a3', req: true }, { k: 'rif', l: 'RIF del proveedor', a: 'a3', req: true, lista: [...pv.keys()] }, { k: 'prov', l: 'Nombre o razón social', a: 'a6', req: true },
     { k: 'num', l: 'Nº de ' + (tipo === 'FAC' ? 'factura' : 'nota'), a: 'a3', req: true }, { k: 'control', l: 'Nº de control', a: 'a3', ay: 'Si no trae, escriba N/A.' }, ...(tipo !== 'FAC' ? [{ k: 'afect', l: 'Factura afectada', a: 'a3', req: true }] : []),
@@ -1012,7 +1047,7 @@ function formCompra(e, tipo, d, extra = {}) {
       if (k === 'base' || k === 'alic') val.iva = r2(val.base * val.alic / 100);
       if (esp && (k === 'base' || k === 'alic' || k === 'iva' || k === 'retPct' || k === null && !d)) { val.retMonto = r2(n0(val.iva) * (+val.retPct) / 100); if (val.retMonto > 0 && !val.comp && !d) val.comp = proximoComprobante(e, val.per); if (val.retMonto > 0 && !val.fechaRet) val.fechaRet = val.fecha; if (!val.retMonto && k === 'retPct') val.comp = ''; }
       if (k === 'pago' && val.pago === 'PAGADA' && !val.fechaPago) val.fechaPago = hoyISO();
-      val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); val.neto = r2(val.total - n0(val.retMonto)); },
+      val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); val.neto = r2(val.total - n0(val.retMonto) - n0(val.islrMonto)); },
     alGuardar: async (val) => { const er = validarPeriodo(e, val, d); if (er) return er; val.alic = +val.alic; val.retPct = +val.retPct || 0; val.rif = normRif(val.rif); val.sinRet = esp && !val.retPct;
       if (!/^[JGVEPC]-\d{8}-\d$/.test(val.rif)) return 'El RIF del proveedor no es válido. Formato: J-12345678-9.';
       if (lista(S.compras).some((x) => x.id !== val.id && x.emp === e.id && x.tipo === tipo && rifKey(x.rif) === rifKey(val.rif) && (soloNum(x.num) ?? x.num) === (soloNum(val.num) ?? val.num))) return `Esa ${nom.toLowerCase()} ya está cargada (mismo proveedor y número).`;
@@ -1024,7 +1059,7 @@ ACC.nuevaCompra = (d) => formCompra(emp(), d.tipo || 'FAC');
 ACC.editCompra = (d) => { const x = S.compras.get(d.id); formCompra(emp(), x.tipo, x); };
 ACC.pagar = (d) => { const x = S.compras.get(d.id); const e = emp();
   abrirForm({ titulo: `Pago de la factura ${x.num} · ${x.prov}`, v: { fechaPago: x.fechaPago || hoyISO(), refPago: x.refPago || '', pago: 'PAGADA' }, guardar: 'Marcar pagada',
-    campos: [{ t: 'html', html: `<div class="aviso in">Neto a pagar al proveedor: <b>Bs ${bs(n0(x.exento) + n0(x.base) + n0(x.iva) - n0(x.retMonto))}</b>${n0(x.retMonto) ? ` (total Bs ${bs(n0(x.exento) + n0(x.base) + n0(x.iva))} menos retención Bs ${bs(x.retMonto)})` : ''}</div>` }, { k: 'fechaPago', l: 'Fecha de pago', t: 'date', a: 'a6', req: true }, { k: 'refPago', l: 'Referencia / banco', a: 'a6' }],
+    campos: [{ t: 'html', html: `<div class="aviso in">Neto a pagar al proveedor: <b>Bs ${bs(netoCompra(x) - n0(x.retMonto) - n0(x.islrMonto))}</b>${n0(x.retMonto) || n0(x.islrMonto) ? ` (total Bs ${bs(netoCompra(x))} menos retención de IVA Bs ${bs(x.retMonto)}${n0(x.islrMonto) ? ' y de ISLR Bs ' + bs(x.islrMonto) : ''})` : ''}</div>` }, { k: 'fechaPago', l: 'Fecha de pago', t: 'date', a: 'a6', req: true }, { k: 'refPago', l: 'Referencia / banco', a: 'a6' }],
     alGuardar: async (val) => { await Store.put('compras', { ...x, pago: 'PAGADA', fechaPago: val.fechaPago, refPago: val.refPago }, true); toast('Pago registrado.'); } }); };
 VISTAS.compras = (e) => {
   const esp = esEspecial(e, ST.per); const f = ST.filtro.compras || 'todas';
@@ -1069,41 +1104,75 @@ ACC.pagoSeniat = (d) => { const e = emp(); const P = periodosActuales().find((x)
 const estadoPago = (e, P, campo, titulo, monto) => { const x = docPeriodo(e, P)[campo]; return x ? `<span class="pill ok">PAGADO</span> <span class="mini">${fechaVE(x.fecha)} ${esc(x.ref || '')} · Bs ${bs(x.monto)}</span> <button class="btn sec ch" data-a="pagoSeniat" data-pk="${P.pk}" data-campo="${campo}" data-titulo="${esc(titulo)}" data-monto="${monto}">Cambiar</button>` : monto > 0 ? `<span class="pill pv">POR PAGAR</span> <button class="btn ch" data-a="pagoSeniat" data-pk="${P.pk}" data-campo="${campo}" data-titulo="${esc(titulo)}" data-monto="${monto}">Registrar pago al SENIAT</button>` : '<span class="pill ord">SIN MONTO</span>'; };
 VISTAS.retenciones = (e) => {
   const t = ST.tab.retenciones || 'suf'; let cuerpo;
-  if (t === 'suf') {
+  if (t === 'islr') cuerpo = ''; else if (t === 'suf') {
     const rows = lista(S.ret).filter((d) => d.emp === e.id && d.per === ST.per).sort((a, b) => a.fecha.localeCompare(b.fecha));
     cuerpo = `<div class="aviso in">Son las retenciones que los clientes especiales le hacen a esta empresa. Se descuentan del IVA a pagar en el período en que se recibe el comprobante.</div>` + (rows.length ? `<div class="tw"><table><thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th>Factura</th><th class="r">IVA factura</th><th class="c">%</th><th class="r">IVA retenido</th><th></th></tr></thead><tbody>${rows.map((d) => `<tr><td>${fechaVE(d.fecha)}${candado(e, d)}</td><td><b>${esc(d.comp)}</b></td><td>${esc(d.cliente)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.factura)}</td>${tdn(d.ivaFact)}<td class="c">${esc(d.pct)}</td>${tdn(d.monto)}<td class="r">${clip(d)} <button class="btn sec ch" data-a="editRet" data-id="${d.id}">Editar</button></td></tr>`).join('')}<tr class="tot"><td colspan="6">TOTAL RETENIDO EN EL MES</td>${tdn(suma(rows, 'monto'))}<td></td></tr></tbody></table></div>` : vacio('No hay retenciones de clientes en este mes', 'Cuando un cliente especial le entregue un comprobante de retención, cárguelo aquí.'));
   } else {
     cuerpo = `<div class="aviso in">Son las retenciones que esta empresa le hace a sus proveedores. Salen de las compras y deben enterarse al SENIAT por quincena.</div>` + periodosActuales().map((P) => { const rows = lista(S.compras).filter((d) => enPeriodo(d, e, P) && n0(d.retMonto)).sort((a, b) => String(a.comp).localeCompare(String(b.comp))); const tot = r2(rows.reduce((a, d) => a + signo(d.tipo) * n0(d.retMonto), 0));
       return `<div class="card"><h3>${esc(P.nombre)} <small>${rows.length} retención(es) · Bs ${bs(tot)}</small></h3><p style="margin:0 0 10px">${estadoPago(e, P, 'retEnterada', 'Enteramiento de retenciones de IVA', tot)}</p>${rows.length ? `<p style="margin:0 0 10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec ch" data-a="retExcel" data-pk="${P.pk}">Descargar relación en Excel (archivo aparte)</button><button class="btn sec ch" data-a="retTxt" data-pk="${P.pk}">Descargar TXT para el portal SENIAT</button></p>` : ''}${rows.length ? `<div class="tw"><table><thead><tr><th>Comprobante</th><th>Fecha ret.</th><th>Proveedor</th><th>Factura</th><th class="r">Base</th><th class="r">IVA</th><th class="c">%</th><th class="r">Retenido</th><th></th></tr></thead><tbody>${rows.map((d) => `<tr><td>${d.comp ? `<b>${esc(d.comp)}</b>` : '<span class="pill er">SIN COMPROBANTE</span>'}</td><td>${fechaVE(d.fechaRet || d.fecha)}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.num)}</td>${tdn(d.base)}${tdn(d.iva)}<td class="c">${esc(d.retPct ?? '')}</td>${tdn(d.retMonto)}<td class="r">${d.comp ? `<button class="btn ch" data-a="imprimirComp" data-comp="${esc(d.comp)}">Imprimir</button> ` : ''}<button class="btn sec ch" data-a="editCompra" data-id="${d.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>` : (esEspecial(e, ST.per) ? '<p class="mini">Sin retenciones en este período.</p>' : '<p class="mini">Esta empresa es ordinaria en este mes: no retiene IVA a proveedores.</p>')}</div>`; }).join('');
   }
-  return tituloVista('Retenciones de IVA', `${e.nombre} · ${nombreMes(ST.per)}`, `<button class="btn" data-a="nuevaRet">+ Retención de un cliente</button>${esEspecial(e, ST.per) ? '<button class="btn ama" data-a="emitirComp">Emitir comprobante a proveedor</button>' : ''}`) + tabs('retenciones', [['suf', 'Nos retuvieron (ventas)'], ['pra', 'Retuvimos a proveedores (compras)']]) + cuerpo;
+  if (t === 'islr') { const R = lista(S.compras).filter((d) => d.emp === e.id && d.per === ST.per && d.islrComp).sort((a, b) => String(a.islrComp).localeCompare(String(b.islrComp)));
+    cuerpo = `<div class="aviso in">Retenciones de impuesto sobre la renta a proveedores de servicios (Decreto 1.808). Se declaran aparte del IVA, en el portal, según el calendario. El pago al proveedor se rebaja por el monto retenido.</div>` + (R.length ? `<div class="tw"><table><thead><tr><th>Comprobante</th><th>Fecha</th><th>Beneficiario</th><th>Factura</th><th>Concepto</th><th class="r">Base</th><th class="c">%</th><th class="r">ISLR retenido</th><th></th></tr></thead><tbody>${R.map((d) => `<tr><td><b>${esc(d.islrComp)}</b></td><td>${fechaVE(d.islrFecha)}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.num)}</td><td>${esc(d.islrConcepto)} · ${esc(d.islrCodigo)}</td>${tdn(d.islrBase)}<td class="c">${bs(d.islrPct)}</td>${tdn(d.islrMonto)}<td class="r"><button class="btn ch" data-a="imprimirISLR" data-comp="${esc(d.islrComp)}">Imprimir</button> <button class="btn rojo ch" data-a="anularISLR" data-comp="${esc(d.islrComp)}">Anular</button></td></tr>`).join('')}<tr class="tot"><td colspan="7">TOTAL ISLR RETENIDO EN EL MES</td>${tdn(suma(R, 'islrMonto'))}<td></td></tr></tbody></table></div>` : vacio('No hay retenciones de ISLR en este mes', 'Use "Emitir comprobante de ISLR" y elija la factura de servicio ya cargada en Compras.')); }
+  return tituloVista('Retenciones', `${e.nombre} · ${nombreMes(ST.per)}`, `<button class="btn" data-a="nuevaRet">+ Retención de un cliente</button>${esEspecial(e, ST.per) ? '<button class="btn ama" data-a="emitirComp">Emitir comprobante de IVA</button>' : ''}<button class="btn sec" data-a="emitirISLR">Emitir comprobante de ISLR</button>`) + tabs('retenciones', [['suf', 'IVA: nos retuvieron (ventas)'], ['pra', 'IVA: retuvimos a proveedores'], ['islr', 'ISLR a proveedores']]) + cuerpo;
 };
 
 /* ───────── Comprobante de retención de IVA (a proveedores) ───────── */
 const netoCompra = (d) => r2(n0(d.exento) + n0(d.base) + n0(d.iva));
+const dirProv = (rk) => { const x = lista(S.compras).filter((d) => rifKey(d.rif) === rk && d.provDir).sort((a, b) => (b.ts || 0) - (a.ts || 0))[0]; return x ? x.provDir : ''; };
+const imgEmp = async (e, k) => { const x = await Store.soporte(k + '_' + e.id); return x && x.img ? x.img : ''; };
+const abrirImpresion = (html) => { const w = window.open('', '_blank'); if (!w) return toast('El navegador bloqueó la ventana. Permita las ventanas emergentes para este sitio e intente de nuevo.', 6000); w.document.write(html); w.document.close(); };
+const firmaHtml = (sello, firma) => `<div style="position:relative;height:95px">${sello ? `<img src="${sello}" style="position:absolute;left:50%;bottom:4px;transform:translateX(-70%);max-height:78px;max-width:210px">` : ''}${firma ? `<img src="${firma}" style="position:absolute;left:50%;bottom:0;transform:translateX(-10%);max-height:90px;max-width:200px">` : ''}</div>`;
 ACC.emitirComp = () => { const e = emp(); const cand = lista(S.compras).filter((d) => d.emp === e.id && d.per === ST.per && n0(d.iva) > 0 && !d.comp);
   if (!cand.length) return toast('No hay facturas de compra con IVA pendientes de comprobante en este mes. Cargue primero la factura en Compras.', 6000);
   const provs = [...new Map(cand.map((d) => [rifKey(d.rif), d])).values()];
   const pinta = (rk) => cand.filter((d) => rifKey(d.rif) === rk).map((d) => `<label style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #e9ece9"><input type="checkbox" class="selFac" value="${d.id}" checked> <span style="flex:1">${d.tipo === 'FAC' ? 'Factura' : d.tipo} <b>${esc(d.num)}</b> del ${fechaVE(d.fecha)} · control ${esc(d.control || 'N/A')}</span><span>IVA Bs ${bs(d.iva)}</span></label>`).join('');
-  abrirForm({ titulo: 'Emitir comprobante de retención de IVA', guardar: 'Emitir comprobante', v: { prov: rifKey(provs[0].rif), comp: proximoComprobante(e, ST.per), fechaRet: hoyISO().slice(0, 7) === ST.per ? hoyISO() : finMes(ST.per), pct: 75 },
+  abrirForm({ titulo: 'Emitir comprobante de retención de IVA', guardar: 'Emitir comprobante', v: { prov: rifKey(provs[0].rif), comp: proximoComprobante(e, ST.per), fechaRet: hoyISO().slice(0, 7) === ST.per ? hoyISO() : finMes(ST.per), pct: 75, provDir: dirProv(rifKey(provs[0].rif)) },
     aviso: '<div class="aviso in">Elija el proveedor y marque las facturas ya cargadas en Compras. El sistema calcula la retención, les coloca el número de comprobante y quedan reflejadas en el libro de compras.</div>',
-    campos: [{ k: 'prov', l: 'Proveedor', t: 'sel', a: 'a12', o: provs.map((d) => [rifKey(d.rif), `${d.prov} · ${d.rif}`]) }, { t: 'html', html: `<div id="listaFac">${pinta(rifKey(provs[0].rif))}</div>` }, { k: 'comp', l: 'Nº de comprobante', a: 'a4', req: true, ay: 'AAAAMM + 8 dígitos.' }, { k: 'fechaRet', l: 'Fecha del comprobante', t: 'date', a: 'a4', req: true }, { k: 'pct', l: '% de retención', t: 'sel', a: 'a4', o: [[75, '75 %'], [100, '100 %']] }],
-    alCambiar: (v, k) => { if (k === 'prov') $('#listaFac').innerHTML = pinta(v.prov); },
+    campos: [{ k: 'prov', l: 'Proveedor', t: 'sel', a: 'a12', o: provs.map((d) => [rifKey(d.rif), `${d.prov} · ${d.rif}`]) }, { t: 'html', html: `<div id="listaFac">${pinta(rifKey(provs[0].rif))}</div>` }, { k: 'comp', l: 'Nº de comprobante', a: 'a4', req: true, ay: 'AAAAMM + 8 dígitos.' }, { k: 'fechaRet', l: 'Fecha del comprobante', t: 'date', a: 'a4', req: true }, { k: 'pct', l: '% de retención', t: 'sel', a: 'a4', o: [[75, '75 %'], [100, '100 %']] }, { k: 'provDir', l: 'Dirección fiscal del proveedor (sale en el comprobante)', a: 'a12' }],
+    alCambiar: (v, k) => { if (k === 'prov') { $('#listaFac').innerHTML = pinta(v.prov); v.provDir = dirProv(v.prov); } },
     alGuardar: async (v) => { const ids = $$('.selFac:checked').map((x) => x.value); if (!ids.length) return 'Marque al menos una factura.'; if (!/^\d{14}$/.test(v.comp)) return 'El número de comprobante debe tener 14 dígitos: año, mes y 8 dígitos de secuencia.';
       if (lista(S.compras).some((d) => d.emp === e.id && d.comp === v.comp && rifKey(d.rif) !== v.prov)) return 'Ese número de comprobante ya se usó con otro proveedor.';
-      for (const id of ids) { const d = S.compras.get(id); await Store.put('compras', { ...d, comp: v.comp, fechaRet: v.fechaRet, retPct: +v.pct, retMonto: r2(n0(d.iva) * (+v.pct) / 100), sinRet: false }, true); }
+      for (const id of ids) { const d = S.compras.get(id); await Store.put('compras', { ...d, comp: v.comp, fechaRet: v.fechaRet, retPct: +v.pct, retMonto: r2(n0(d.iva) * (+v.pct) / 100), sinRet: false, provDir: v.provDir || d.provDir || '' }, true); }
       toast('Comprobante emitido. Puede imprimirlo desde la lista.'); ST.tab.retenciones = 'pra'; } }); };
-ACC.imprimirComp = (d) => { const e = emp(); const F = lista(S.compras).filter((x) => x.emp === e.id && x.comp === d.comp).sort((a, b) => a.fecha.localeCompare(b.fecha)); if (!F.length) return; const f0 = F[0]; const t = (k) => bs(F.reduce((a, x) => a + signo(x.tipo) * n0(typeof k === 'function' ? k(x) : x[k]), 0));
-  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Comprobante ${esc(d.comp)}</title><style>body{font-family:Arial,sans-serif;font-size:11px;color:#111;margin:18px}h1{font-size:14px;text-align:center;margin:4px 0}p{margin:2px 0}.c{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:10px 0}.b{border:1px solid #111;padding:6px}.b small{display:block;font-size:9px;text-transform:uppercase;color:#444}table{border-collapse:collapse;width:100%;margin-top:10px}th,td{border:1px solid #111;padding:4px;font-size:10px}th{background:#E8F5E9}td.r{text-align:right}.f{display:grid;grid-template-columns:1fr 1fr;gap:60px;margin-top:70px;text-align:center}.f div{border-top:1px solid #111;padding-top:4px}@page{size:letter landscape;margin:10mm}</style></head><body>
-  <h1>COMPROBANTE DE RETENCIÓN DEL IMPUESTO AL VALOR AGREGADO</h1><p style="text-align:center;font-size:9px">Ley de IVA, artículo 11: la Administración Tributaria podrá designar como responsables del pago del impuesto, en calidad de agentes de retención, a quienes por sus funciones públicas o por razón de sus actividades privadas intervengan en operaciones gravadas con el impuesto.</p>
-  <div class="c"><div class="b"><small>Nº de comprobante</small><b>${esc(d.comp)}</b></div><div class="b"><small>Fecha de emisión</small>${fechaVE(f0.fechaRet || f0.fecha)}</div><div class="b"><small>Período fiscal</small>Año ${f0.per.slice(0, 4)} · Mes ${f0.per.slice(5, 7)}</div></div>
-  <div class="c" style="grid-template-columns:2fr 1fr"><div class="b"><small>Nombre o razón social del agente de retención</small>${esc(e.razon)}</div><div class="b"><small>RIF del agente de retención</small>${esc(e.rif)}</div></div><div class="b"><small>Dirección fiscal del agente de retención</small>${esc(e.dir || '')}</div>
-  <div class="c" style="grid-template-columns:2fr 1fr"><div class="b"><small>Nombre o razón social del sujeto retenido</small>${esc(f0.prov)}</div><div class="b"><small>RIF del sujeto retenido</small>${esc(f0.rif)}</div></div>
-  <table><thead><tr><th>Oper. Nº</th><th>Fecha de la factura</th><th>Nº de factura</th><th>Nº de control</th><th>Nº nota débito</th><th>Nº nota crédito</th><th>Tipo de transacción</th><th>Nº factura afectada</th><th>Total compras incluyendo IVA</th><th>Compras sin derecho a crédito</th><th>Base imponible</th><th>% alícuota</th><th>Impuesto IVA</th><th>IVA retenido</th></tr></thead><tbody>
-  ${F.map((x, i) => { const sg = signo(x.tipo); return `<tr><td>${i + 1}</td><td>${fechaVE(x.fecha)}</td><td>${x.tipo === 'FAC' ? esc(x.num) : ''}</td><td>${esc(x.control || '')}</td><td>${x.tipo === 'ND' ? esc(x.num) : ''}</td><td>${x.tipo === 'NC' ? esc(x.num) : ''}</td><td>${x.tipo === 'NC' ? '03-Anul' : x.tipo === 'ND' ? '02-Compl' : '01-Reg'}</td><td>${esc(x.afect || '')}</td><td class="r">${bs(sg * netoCompra(x))}</td><td class="r">${bs(sg * n0(x.exento))}</td><td class="r">${bs(sg * n0(x.base))}</td><td class="r">${n0(x.alic) || 16}</td><td class="r">${bs(sg * n0(x.iva))}</td><td class="r">${bs(sg * n0(x.retMonto))}</td></tr>`; }).join('')}
+const CSS_COMP = 'body{font-family:Arial,sans-serif;font-size:10.5px;color:#111;margin:14px}h1{font-size:14px;text-align:center;margin:2px 0 8px}.g{display:grid;gap:8px;margin:8px 0}.b{border:1px solid #111;padding:5px 7px;min-height:34px}.b small{display:block;font-size:8.5px;font-weight:bold;margin-bottom:3px}table{border-collapse:collapse;width:100%;margin-top:8px}th,td{border:1px solid #111;padding:3px 4px;font-size:9.5px}th{background:#E8F5E9;font-size:8.5px}td.r{text-align:right}.fir{display:grid;grid-template-columns:1fr 1fr;gap:80px;margin-top:26px;text-align:center}.fir .l{border-top:1px solid #111;padding-top:4px;font-size:10px}@page{size:letter landscape;margin:9mm}';
+ACC.imprimirComp = async (d) => { const e = emp(); const F = lista(S.compras).filter((x) => x.emp === e.id && x.comp === d.comp).sort((a, b) => a.fecha.localeCompare(b.fecha)); if (!F.length) return; const f0 = F[0]; const t = (k) => bs(F.reduce((a, x) => a + signo(x.tipo) * n0(typeof k === 'function' ? k(x) : x[k]), 0));
+  const [sello, firma] = await Promise.all([imgEmp(e, 'sello'), imgEmp(e, 'firma')]); const dir = F.map((x) => x.provDir).find(Boolean) || dirProv(rifKey(f0.rif));
+  abrirImpresion(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Retención IVA ${esc(d.comp)} ${esc(f0.prov)}</title><style>${CSS_COMP}</style></head><body>
+  <h1>COMPROBANTE DE RETENCION DEL IMPUESTO AL VALOR AGREGADO</h1>
+  <div class="g" style="grid-template-columns:3fr 1.2fr 1fr"><div style="font-size:9.5px;text-align:center;align-self:center">Ley IVA - Art. 11: "Serán responsables del pago del impuesto en calidad de agentes de retención, los compradores o adquirientes de determinados bienes muebles y los receptores de ciertos servicios, a quienes la Administración Tributaria designe como tal"</div><div class="b"><small>0. NRO. COMPROBANTE</small><b style="font-size:13px">${esc(d.comp)}</b></div><div class="b"><small>1. FECHA</small>${fechaVE(f0.fechaRet || f0.fecha)}</div></div>
+  <div class="g" style="grid-template-columns:2fr 1.6fr 1fr"><div class="b"><small>2. NOMBRE O RAZON SOCIAL DEL AGENTE DE RETENCION</small>${esc(e.razon)}</div><div class="b"><small>3. REGISTRO DE INFORMACION FISCAL DEL AGENTE DE RETENCION</small>${esc(e.rif)}</div><div class="b"><small>4. PERIODO FISCAL</small>AÑO: ${f0.per.slice(0, 4)} / MES: ${f0.per.slice(5, 7)}</div></div>
+  <div class="b"><small>5. DIRECCION FISCAL DEL AGENTE DE RETENCION</small>${esc(e.dir || '')}</div>
+  <div class="g" style="grid-template-columns:2fr 1.6fr"><div class="b"><small>6. NOMBRE O RAZON SOCIAL DEL SUJETO RETENIDO</small>${esc(f0.prov)}</div><div class="b"><small>7. REGISTRO DE INFORMACION FISCAL DEL SUJETO RETENIDO (RIF)</small>${esc(f0.rif)}</div></div>
+  <div class="b"><small>8. DIRECCION FISCAL DEL SUJETO RETENIDO</small>${esc(dir)}</div>
+  <table><thead><tr><th colspan="8"></th><th colspan="6">COMPRAS INTERNAS e IMPORTACIONES</th></tr><tr><th>Fecha de la Factura</th><th>Número de Factura</th><th>Nro. Ctrol de Factura</th><th>Número Nota Débito</th><th>Número de Nota Crédito</th><th>Nro. Ctrol de Nota Crédito</th><th>Tipo de Transacc.</th><th>Número de Factura Afectada</th><th>Total Compras Incluyendo el IVA</th><th>Compras sin derecho a Crédito IVA</th><th>Base Imponible</th><th>% Alícuota</th><th>Impuesto IVA</th><th>IVA Retenido</th></tr></thead><tbody>
+  ${F.map((x) => { const sg = signo(x.tipo); return `<tr><td>${fechaVE(x.fecha)}</td><td>${x.tipo === 'FAC' ? esc(x.num) : ''}</td><td>${x.tipo === 'FAC' ? esc(x.control || '') : ''}</td><td>${x.tipo === 'ND' ? esc(x.num) : ''}</td><td>${x.tipo === 'NC' ? esc(x.num) : ''}</td><td>${x.tipo === 'NC' ? esc(x.control || '') : ''}</td><td>${x.tipo === 'NC' ? '03-Anul' : x.tipo === 'ND' ? '02-Compl' : '01-Reg'}</td><td>${esc(x.afect || '')}</td><td class="r">${bs(sg * netoCompra(x))}</td><td class="r">${bs(sg * n0(x.exento))}</td><td class="r">${bs(sg * n0(x.base))}</td><td class="r">${bs(n0(x.alic) || 16)}</td><td class="r">${bs(sg * n0(x.iva))}</td><td class="r">${bs(sg * n0(x.retMonto))}</td></tr>`; }).join('')}
   <tr><th colspan="8" style="text-align:right">TOTALES</th><th class="r">${t(netoCompra)}</th><th class="r">${t('exento')}</th><th class="r">${t('base')}</th><th></th><th class="r">${t('iva')}</th><th class="r">${t('retMonto')}</th></tr></tbody></table>
-  <div class="f"><div>Firma y sello del agente de retención</div><div>Recibido por el sujeto retenido · Fecha: ____/____/______</div></div><script>window.onload=function(){window.print()}<\/script></body></html>`;
-  const w = window.open('', '_blank'); if (!w) return toast('El navegador bloqueó la ventana. Permita las ventanas emergentes para este sitio e intente de nuevo.', 6000); w.document.write(html); w.document.close(); };
+  <div class="fir"><div>${firmaHtml(sello, firma)}<div class="l">Firma del Agente de Retención</div></div><div><div style="height:95px"></div><div class="l">Firma y Sello del Sujeto Objeto de Retención</div></div></div><script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`); };
+
+/* ───────── Retención de ISLR ───────── */
+function proximoISLR(e, per) { const pre = per.replace('-', ''); const u = lista(S.compras).filter((d) => d.emp === e.id && String(d.islrComp || '').startsWith(pre)).map((d) => +String(d.islrComp).slice(6)).filter(Number.isFinite); return pre + String((u.length ? Math.max(...u) : 0) + 1).padStart(8, '0'); }
+ACC.emitirISLR = () => { const e = emp(); const cand = lista(S.compras).filter((d) => d.emp === e.id && d.per === ST.per && d.tipo === 'FAC' && !d.islrComp);
+  if (!cand.length) return toast('No hay facturas de compra de este mes sin retención de ISLR. Cargue primero la factura en Compras.', 6000);
+  const provs = [...new Map(cand.map((d) => [rifKey(d.rif), d])).values()];
+  const pinta = (rk) => cand.filter((d) => rifKey(d.rif) === rk).map((d) => `<label style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #e9ece9"><input type="checkbox" class="selFac" value="${d.id}"> <span style="flex:1">Factura <b>${esc(d.num)}</b> del ${fechaVE(d.fecha)} · control ${esc(d.control || 'N/A')}</span><span>Base Bs ${bs(n0(d.base) + n0(d.exento))}</span></label>`).join('');
+  abrirForm({ titulo: 'Emitir comprobante de retención de ISLR', guardar: 'Emitir comprobante', v: { prov: rifKey(provs[0].rif), comp: proximoISLR(e, ST.per), fecha: hoyISO().slice(0, 7) === ST.per ? hoyISO() : finMes(ST.per), concepto: 'PJD', codigo: '055', pct: 2, sust: 0, provDir: dirProv(rifKey(provs[0].rif)) },
+    aviso: '<div class="aviso in">La retención de ISLR aplica a servicios, fletes, honorarios, alquileres y otros pagos del Decreto 1.808; no a la compra de mercancía. Marque solo las facturas que correspondan y confirme el porcentaje y el código con la contadora.</div>',
+    campos: [{ k: 'prov', l: 'Beneficiario (proveedor)', t: 'sel', a: 'a12', o: provs.map((d) => [rifKey(d.rif), `${d.prov} · ${d.rif}`]) }, { t: 'html', html: `<div id="listaFac">${pinta(rifKey(provs[0].rif))}</div>` }, { k: 'comp', l: 'Nº de comprobante', a: 'a4', req: true }, { k: 'fecha', l: 'Fecha', t: 'date', a: 'a4', req: true }, { k: 'concepto', l: 'Concepto de retención', a: 'a4', req: true, ay: 'Ej.: PJD (persona jurídica domiciliada).' }, { k: 'codigo', l: 'Código archivo XML', a: 'a4', req: true }, { k: 'pct', l: '% de retención', t: 'num', a: 'a4' }, { k: 'sust', l: 'Sustraendo (Bs)', t: 'num', a: 'a4' }, { k: 'provDir', l: 'Dirección fiscal del beneficiario', a: 'a12' }],
+    alCambiar: (v, k) => { if (k === 'prov') { $('#listaFac').innerHTML = pinta(v.prov); v.provDir = dirProv(v.prov); } },
+    alGuardar: async (v) => { const ids = $$('.selFac:checked').map((x) => x.value); if (!ids.length) return 'Marque al menos una factura.'; if (!(v.pct > 0)) return 'Indique el porcentaje de retención.';
+      for (const [i, id] of ids.entries()) { const d = S.compras.get(id); const base = r2(n0(d.base) + n0(d.exento)); await Store.put('compras', { ...d, islrComp: v.comp, islrFecha: v.fecha, islrConcepto: v.concepto, islrCodigo: v.codigo, islrPct: v.pct, islrBase: base, islrSust: i === 0 ? v.sust : 0, islrMonto: r2(base * v.pct / 100 - (i === 0 ? v.sust : 0)), provDir: v.provDir || d.provDir || '' }, true); }
+      toast('Comprobante de ISLR emitido.'); ST.tab.retenciones = 'islr'; } }); };
+ACC.anularISLR = (d) => confirmar('Anular comprobante de ISLR ' + d.comp, 'Se quita la retención de ISLR de las facturas de este comprobante. Las facturas siguen en el libro de compras.', 'Anular', async () => { for (const x of lista(S.compras).filter((c) => c.emp === ST.emp && c.islrComp === d.comp)) { const c = { ...x }; for (const k of ['islrComp', 'islrFecha', 'islrConcepto', 'islrCodigo', 'islrPct', 'islrBase', 'islrSust', 'islrMonto']) delete c[k]; await Store.put('compras', c, true); } pintar(); });
+ACC.imprimirISLR = async (d) => { const e = emp(); const F = lista(S.compras).filter((x) => x.emp === e.id && x.islrComp === d.comp).sort((a, b) => a.fecha.localeCompare(b.fecha)); if (!F.length) return; const f0 = F[0]; const [sello, firma] = await Promise.all([imgEmp(e, 'sello'), imgEmp(e, 'firma')]); const dir = F.map((x) => x.provDir).find(Boolean) || '';
+  abrirImpresion(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Retención ISLR ${esc(d.comp)} ${esc(f0.prov)}</title><style>${CSS_COMP}.d td{border:0;padding:3px 6px;font-size:10.5px}.d td:first-child{font-weight:bold;width:190px}h2{font-size:11px;margin:12px 0 4px}</style></head><body>
+  <h1 style="margin-bottom:0">COMPROBANTE DE RETENCION DE IMPUESTO SOBRE LA RENTA</h1><p style="text-align:center;margin:2px 0;font-weight:bold">DECRETO 1.808 DE FECHA 23 DE ABRIL DE 1997<br>GACETA OFICIAL Nº 36.203 DE FECHA 12 DE MAYO DE 1997</p>
+  <p style="text-align:right;font-size:12px;margin:10px 0"><b>${fechaVE(f0.islrFecha)}</b> &nbsp;&nbsp;&nbsp; NUMERO DE COMPROBANTE: <b>${esc(d.comp)}</b></p>
+  <h2>DATOS DEL AGENTE DE RETENCION</h2><table class="d"><tr><td>NOMBRE O RAZON SOCIAL</td><td>${esc(e.razon)}</td></tr><tr><td>DIRECCION FISCAL</td><td>${esc(e.dir || '')}</td></tr><tr><td>RIF.</td><td>${esc(e.rif)}</td></tr></table>
+  <h2>DATOS DEL AGENTE BENEFICIARIO</h2><table class="d"><tr><td>NOMBRE O RAZON SOCIAL</td><td>${esc(f0.prov)}</td></tr><tr><td>DIRECCION FISCAL</td><td>${esc(dir)}</td></tr><tr><td>RIF.</td><td>${esc(f0.rif)}</td></tr></table>
+  <table><thead><tr><th>FECHA DE EMISION</th><th>Nº FACTURA</th><th>Nº CONTROL</th><th>CONCEPTO DE RETENCION</th><th>CODIGO ARCHIVO XML</th><th>MONTO TOTAL</th><th>BASE RETENCION</th><th>SUSTRAENDO</th><th>% RETENCION</th><th>VALOR RETENCION</th></tr></thead><tbody>
+  ${F.map((x) => `<tr><td>${fechaVE(x.fecha)}</td><td>${esc(x.num)}</td><td>${esc(x.control || '')}</td><td style="text-align:center">${esc(x.islrConcepto)}</td><td style="text-align:center">${esc(x.islrCodigo)}</td><td class="r">${bs(netoCompra(x))}</td><td class="r">${bs(x.islrBase)}</td><td class="r">${n0(x.islrSust) ? bs(x.islrSust) : ''}</td><td class="r">${bs(x.islrPct)}</td><td class="r">${bs(x.islrMonto)}</td></tr>`).join('')}
+  <tr><th colspan="9" style="text-align:right">TOTAL DEL IMPUESTO RETENIDO</th><th class="r">${bs(F.reduce((a, x) => a + n0(x.islrMonto), 0))}</th></tr></tbody></table>
+  <div class="fir" style="grid-template-columns:1fr 1fr"><div>${firmaHtml(sello, firma)}<div class="l">FIRMA Y SELLO DEL AGENTE DE RETENCION</div></div><div><div style="height:95px"></div><div class="l">RECIBIDO POR EL BENEFICIARIO</div></div></div><script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>`); };
 
 /* ───────── IGTF ───────── */
 VISTAS.igtf = (e) => {
@@ -1310,7 +1379,7 @@ const CATS = [['', 'Sin clasificar'], ['PROVEEDOR', 'Pago a proveedor'], ['IVA',
 async function leerHoja(file) { await cargarScript(CDN.xlsx); const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false }); return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }
 async function guardarLote(col, docs) { for (let i = 0; i < docs.length; i += 40) await Promise.all(docs.slice(i, i + 40).map((d) => Store.put(col, d, true))); pintar(); }
 document.addEventListener('change', async (ev) => {
-  const f = ev.target.files && ev.target.files[0]; if (!f) return; const e = emp();
+  if (ev.target.id !== 'impBanco' && ev.target.id !== 'impCompras') return; const f = ev.target.files && ev.target.files[0]; if (!f) return; const e = emp();
   if (ev.target.id === 'impBanco') {
     try { const { movs, error } = leerEstadoCuenta(await leerHoja(f)); if (error) return toast(error, 6000);
       const ya = new Set(lista(S.banco).filter((d) => d.emp === e.id).map((d) => d.fecha + '|' + d.ref + '|' + d.debito + '|' + d.credito)); const nuevos = movs.filter((m) => !ya.has(m.fecha + '|' + m.ref + '|' + m.debito + '|' + m.credito)).map((m) => ({ ...m, emp: e.id, per: m.fecha.slice(0, 7), cuenta: f.name.replace(/\.[^.]+$/, ''), cat: '', conc: false }));
@@ -1347,25 +1416,46 @@ VISTAS.bancos = (e) => {
 
 /* ───────── LECTOR DE IMÁGENES ───────── */
 const OCR = { w: null };
-function contraste(c) { const r = document.createElement('canvas'); r.width = c.width; r.height = c.height; const x = r.getContext('2d'); x.drawImage(c, 0, 0); const d = x.getImageData(0, 0, r.width, r.height), a = d.data; for (let i = 0; i < a.length; i += 4) { const g = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2]; const v = g > 150 ? 255 : g < 90 ? 0 : (g - 90) * 4.25; a[i] = a[i + 1] = a[i + 2] = v; } x.putImageData(d, 0, 0); return r; }
-function aLienzo(img, w, h) { const esc2 = w < 1800 ? Math.min(2.2, 2500 / w, 1.5) : w > 2600 ? 2600 / w : 1; const c = document.createElement('canvas'); c.width = Math.round(w * esc2); c.height = Math.round(h * esc2); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); return c; }
-function miniatura(c) { const w = Math.min(1100, c.width), k = w / c.width; const m = document.createElement('canvas'); m.width = w; m.height = Math.round(c.height * k); m.getContext('2d').drawImage(c, 0, 0, m.width, m.height); return m.toDataURL('image/jpeg', 0.62); }
+const lienzo = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+// Recorta la franja donde está el ticket (los escaneos traen mucho margen blanco) y la amplía para que las letras se lean
+function prepararTicket(src) {
+  const aw = 240, k = aw / src.width, ah = Math.max(1, Math.round(src.height * k)); const a = lienzo(aw, ah); const ax = a.getContext('2d', { willReadFrequently: true }); ax.fillStyle = '#fff'; ax.fillRect(0, 0, aw, ah); ax.drawImage(src, 0, 0, aw, ah);
+  const d = ax.getImageData(0, 0, aw, ah).data; const col = new Array(aw).fill(0), fil = new Array(ah).fill(0); const G = new Uint8Array(aw * ah);
+  let blancos = 0; for (let y = 0; y < ah; y++) for (let x = 0; x < aw; x++) { const i = (y * aw + x) * 4; const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; G[y * aw + x] = g < 225 ? 1 : 0; if (g < 225) col[x]++; else if (g > 238) blancos++; }
+  const escaneo = blancos > aw * ah * 0.45; // un escaneo trae mucho blanco puro alrededor; una foto a página completa, no
+  const banda = (v, min, hueco) => { let best = [0, v.length - 1, -1], ini = -1, vac = 0, masa = 0; for (let i = 0; i <= v.length; i++) { const on = i < v.length && v[i] >= min; if (on) { if (ini < 0) { ini = i; masa = 0; } masa += v[i]; vac = 0; } else if (ini >= 0) { vac++; if (vac > hueco || i === v.length) { if (masa > best[2]) best = [ini, i - vac, masa]; ini = -1; } } } return best; };
+  const [x0, x1, mx] = banda(col, Math.max(2, ah * 0.006), Math.round(aw * 0.04));
+  for (let y = 0; y < ah; y++) for (let x = x0; x <= x1; x++) if (G[y * aw + x]) fil[y]++;
+  const [y0, y1] = banda(fil, 1, Math.round(ah * 0.06));
+  let rx = 0, ry = 0, rw = src.width, rh = src.height;
+  if (escaneo && mx > 0 && (x1 - x0) < aw * 0.85) { const m = aw * 0.03; rx = Math.max(0, (x0 - m) / k); rw = Math.min(src.width - rx, (x1 - x0 + 2 * m) / k); }
+  if (escaneo && (y1 - y0) < ah * 0.9) { const m = ah * 0.01; ry = Math.max(0, (y0 - m) / k); rh = Math.min(src.height - ry, (y1 - y0 + 2 * m) / k); }
+  const f = Math.min(3, Math.max(0.5, 1500 / rw), 9000 / rh); const c = lienzo(rw * f, rh * f); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, rx, ry, rw, rh, 0, 0, c.width, c.height); return c;
+}
+// Imagen que se guarda como soporte: todas las páginas una debajo de otra
+function miniatura(cs) { cs = Array.isArray(cs) ? cs : [cs]; const w = Math.min(760, Math.max(...cs.map((c) => c.width))); const hs = cs.map((c) => Math.round(c.height * w / c.width)); let total = hs.reduce((a, b) => a + b, 0); const f = Math.min(1, 9000 / total); const m = lienzo(w * f, total * f); const x = m.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, m.width, m.height); let y = 0; cs.forEach((c, i) => { x.drawImage(c, 0, y, w * f, hs[i] * f); y += hs[i] * f; });
+  let q = 0.6, out = m.toDataURL('image/jpeg', q); while (out.length > 700000 && q > 0.25) { q -= 0.1; out = m.toDataURL('image/jpeg', q); } return out; }
 async function lienzosDe(file) {
   if (/pdf$/i.test(file.type) || /\.pdf$/i.test(file.name)) {
-    await cargarScript(CDN.pdf); pdfjsLib.GlobalWorkerOptions.workerSrc = CDN.pdfw; const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; const out = { lienzos: [], texto: '' };
-    for (let i = 1; i <= Math.min(pdf.numPages, 3); i++) { const pg = await pdf.getPage(i); const tc = await pg.getTextContent(); let y = null; for (const it of tc.items) { if (y !== null && Math.abs(it.transform[5] - y) > 3) out.texto += '\n'; else if (y !== null) out.texto += ' '; out.texto += it.str; y = it.transform[5]; } out.texto += '\n';
-      const vp = pg.getViewport({ scale: 2.6 }); const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; out.lienzos.push(c); }
+    await cargarScript(CDN.pdf); pdfjsLib.GlobalWorkerOptions.workerSrc = CDN.pdfw; const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; const out = { lienzos: [], texto: '', paginas: pdf.numPages };
+    for (let i = 1; i <= Math.min(pdf.numPages, 6); i++) { const pg = await pdf.getPage(i); const tc = await pg.getTextContent(); let y = null; for (const it of tc.items) { if (y !== null && Math.abs(it.transform[5] - y) > 3) out.texto += '\n'; else if (y !== null) out.texto += ' '; out.texto += it.str; y = it.transform[5]; } out.texto += '\n';
+      const v1 = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: Math.min(3.8, 3400 / Math.max(v1.width, v1.height)) }); const c = lienzo(vp.width, vp.height); await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; out.lienzos.push(prepararTicket(c)); }
     return out;
   }
   const bmp = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se pudo abrir la imagen.')); i.src = URL.createObjectURL(file); });
-  return { lienzos: [aLienzo(bmp, bmp.naturalWidth, bmp.naturalHeight)], texto: '' };
+  const c0 = lienzo(bmp.naturalWidth, bmp.naturalHeight); c0.getContext('2d').drawImage(bmp, 0, 0); return { lienzos: [prepararTicket(c0)], texto: '', paginas: 1 };
 }
-async function imagenDeArchivo(file) { const { lienzos } = await lienzosDe(file); return miniatura(lienzos[0]); }
-function girar(c, g) { const r = document.createElement('canvas'); r.width = c.height; r.height = c.width; const x = r.getContext('2d'); x.translate(r.width / 2, r.height / 2); x.rotate(g * Math.PI / 180); x.drawImage(c, -c.width / 2, -c.height / 2); return r; }
+async function imagenDeArchivo(file) { const { lienzos } = await lienzosDe(file); return miniatura(lienzos); }
+function girar(c, g) { const r = lienzo(c.height, c.width); const x = r.getContext('2d'); x.translate(r.width / 2, r.height / 2); x.rotate(g * Math.PI / 180); x.drawImage(c, -c.width / 2, -c.height / 2); return r; }
+const tramos = (c, h, ov = 140) => { if (c.height <= h * 1.25) return [c]; const out = []; for (let y = 0; y < c.height - ov; y += h - ov) { const hh = Math.min(h, c.height - y); const t = lienzo(c.width, hh); t.getContext('2d').drawImage(c, 0, y, c.width, hh, 0, 0, c.width, hh); out.push(t); } return out; };
+// Devuelve un texto por pasada; cada texto reúne todas las páginas
 async function ocr(lienzos, avance, psms = ['6', '4']) {
-  await cargarScript(CDN.ocr);
-  if (!OCR.w) OCR.w = await Tesseract.createWorker('spa', 1, { logger: (m) => { if (m.status === 'recognizing text') avance(`Leyendo la imagen… ${Math.round(m.progress * 100)} %`); else if (/load/.test(m.status)) avance('Preparando el lector (solo la primera vez tarda un poco)…'); } });
-  const textos = []; for (const c of lienzos) for (const psm of psms) { await OCR.w.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1' }); textos.push((await OCR.w.recognize(c)).data.text); }
+  await cargarScript(CDN.ocr); let pag = 0, pasada = 0; const totalPas = psms.length * lienzos.length;
+  if (!OCR.w) OCR.w = await Tesseract.createWorker('spa', 1, { logger: (m) => { if (m.status === 'recognizing text') OCR.av && OCR.av(m.progress); else if (/load/.test(m.status)) OCR.av0 && OCR.av0(); } });
+  OCR.av0 = () => avance('Preparando el lector (solo la primera vez tarda un poco)…'); const textos = [];
+  for (const psm of psms) { const partes = []; await OCR.w.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1' }); pag = 0;
+    for (const c of lienzos) { pag++; pasada++; OCR.av = (p) => avance(`Leyendo${lienzos.length > 1 ? ' la página ' + pag + ' de ' + lienzos.length : ' el documento'}… ${Math.round(((pasada - 1) + p) / totalPas * 100)} %`); partes.push((await OCR.w.recognize(c)).data.text); }
+    textos.push(partes.join('\n')); }
   return textos;
 }
 const espera = (p, ms, msg) => Promise.race([p, new Promise((_, mal) => setTimeout(() => mal(new Error(msg)), ms))]);
@@ -1374,8 +1464,14 @@ const LEC = { r: null, img: null, sop: null };
 function abrirTipo(tipo) {
   const e = emp(), r = LEC.r || { campos: {} }, c = r.campos || {}; const ex = { img: LEC.img, sop: LEC.sop, aviso: r.aviso ? `<div class="aviso ${r.confianza === 'alta' ? 'ok' : 'pv'}">${esc(r.aviso)}</div>` : '' };
   const limpio = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== ''));
-  if (tipo === 'Z') { const cz = limpio(r.clase === 'Z' ? c : {}); const px = proximoZ(S, e, c.maq) || proximoZ(S, e);
-    if (px && cz.nz && soloNum(cz.nz) !== soloNum(px.nz) && distancia(String(soloNum(cz.nz)), String(soloNum(px.nz))) <= 1) { ex.aviso += `<div class="aviso pv">El número de Z se leyó como ${esc(cz.nz)}, pero por el correlativo debería ser el ${esc(px.nz)}: se colocó ese. Confírmelo con el ticket.</div>`; cz.nz = px.nz; }
+  if (tipo === 'Z') { const cz = limpio(r.clase === 'Z' ? c : {}); const nFact = cz.nFact; delete cz.nFact; const px = proximoZ(S, e, c.maq) || proximoZ(S, e);
+    if (px && px.nz && cz.nz && soloNum(cz.nz) !== soloNum(px.nz) && distancia(String(soloNum(cz.nz)), String(soloNum(px.nz))) <= 1) { ex.aviso += `<div class="aviso pv">El número de Z se leyó como ${esc(cz.nz)}, pero por el correlativo debería ser el ${esc(px.nz)}: se colocó ese. Confírmelo con el ticket.</div>`; cz.nz = px.nz; }
+    if (px && px.desde) { const d0 = soloNum(px.desde); delete cz.desde; const L = String(px.desde).length; const uf = cz.hasta ? soloNum(cz.hasta) : null; const ok = uf !== null && uf >= d0 && uf <= d0 + 3000; const porN = nFact ? d0 + nFact - 1 : null;
+      if (ok && porN !== null && uf !== porN) ex.aviso += `<div class="aviso pv">La factura final leída es la ${esc(cz.hasta)}, pero el ticket indica ${nFact} facturas en el día (daría la ${String(porN).padStart(L, '0')}). Confirme cuál es viendo el ticket.</div>`;
+      else if (!ok && porN !== null) { ex.aviso += `<div class="aviso pv">La factura final se calculó por la cantidad de facturas del día (${nFact}): confírmela con el ticket.</div>`; cz.hasta = String(porN).padStart(L, '0'); }
+      else if (!ok && uf !== null) { const t = String(uf).padStart(L, '0'); const cand = new Set(); for (let i = 0; i < t.length; i++) for (let k = 0; k < 10; k++) { const v = +(t.slice(0, i) + k + t.slice(i + 1)); if (v >= d0 && v <= d0 + 1500) cand.add(v); }
+        if (cand.size === 1) { cz.hasta = String([...cand][0]).padStart(L, '0'); ex.aviso += `<div class="aviso pv">La factura final se leyó como ${esc(t)}; por el correlativo se corrigió a ${esc(cz.hasta)}. Confírmela con el ticket.</div>`; } else { ex.aviso += `<div class="aviso pv">La factura final leída (${esc(t)}) no concuerda con el correlativo: escríbala viendo el ticket.</div>`; delete cz.hasta; } }
+      else if (ok) cz.hasta = String(uf).padStart(L, '0'); }
     if (!cz.fecha) ex.aviso += '<div class="aviso pv">No se pudo leer la fecha: se propone el día siguiente al último Z. Verifíquela.</div>';
     return formZ(e, null, { ...ex, maq: c.maq || (px && px.maq), campos: cz }); }
   if (tipo.startsWith('COMPRA')) return formCompra(e, tipo.slice(7), null, { ...ex, campos: limpio(r.clase === 'COMPRA' ? { ...c, tipo: tipo.slice(7) } : {}) });
@@ -1384,26 +1480,30 @@ function abrirTipo(tipo) {
   return formRet(e, null, { ...ex, aviso: ex.aviso + ((c.lineas || []).length > 1 ? `<div class="aviso pv">El comprobante trae ${c.lineas.length} facturas: se cargó la primera. Repita la carga para las demás.</div>` : ''), campos: limpio(r.clase === 'RET_SUF' ? { fecha: c.fecha, comp: c.comp, rif: c.rif, cliente: c.cliente, factura: l.factura, fechaFact: l.fechaFact, ivaFact: l.iva, pct: l.pct, monto: l.monto } : {}) });
 }
 ACC.tipoDoc = (d) => abrirTipo(d.t);
+ACC.adjuntarNC = async () => { const { c, z } = LEC.nc || {}; if (!z) return; const nums = [...new Set([...(String(z.ncNum || '').split(/[,\s]+/).filter(Boolean)), c.num].filter(Boolean))].join(', '); await Store.put('ventas', { ...z, ncSoporte: true, ncNum: nums, sopNC: [...(z.sopNC || []), LEC.sop] }, true); cerrarModal(); pintar(); toast('Nota de crédito adjuntada al Reporte Z Nº ' + z.nz + '.'); };
 async function procesarArchivo(file) {
   const est = $('#lecEstado'); const avance = (t) => { if (est) est.innerHTML = `<div class="aviso in" role="status">${esc(t)}</div>`; };
   try {
-    avance('Abriendo el archivo…'); const { lienzos, texto } = await lienzosDe(file); LEC.img = miniatura(lienzos[0]);
-    let textos = [texto], porClaude = null; LEC.error = null;
-    const dentroDeClaude = !!(window.claude && window.claude.use);
-    if (dentroDeClaude && texto.replace(/\s/g, '').length < 80) { textos = ['']; LEC.error = 'En esta versión de prueba la lectura automática está apagada para no gastar su uso de Claude. Elija el tipo de documento y llene los datos viendo la imagen. En la versión de internet la lectura es automática y gratuita.'; }
-    else if (texto.replace(/\s/g, '').length < 80) { try { textos = await espera((async () => { const t = await ocr(lienzos, avance); t.push(...await ocr(lienzos.map(contraste), avance, ['6'])); return t; })(), 150000, 'el lector no respondió'); } catch (x) { textos = ['']; avance(''); LEC.error = 'No se pudo usar el lector automático (' + x.message + '). Cargue los datos viendo la imagen.'; } }
-    const maqs = [...new Set(empresas().flatMap((x) => maquinasDe(x)))];
-    LEC.r = porClaude || leerDocumento(textos, empresas(), maqs);
+    avance('Abriendo el archivo…'); const { lienzos, texto, paginas } = await lienzosDe(file); LEC.img = miniatura(lienzos); LEC.error = null;
+    let textos = [texto]; const dentroDeClaude = !!(window.claude && window.claude.use); const sinTexto = texto.replace(/\s/g, '').length < 80;
+    const maqs = [...new Set(empresas().flatMap((x) => maquinasDe(x)))]; const leer = (t) => leerDocumento(t, empresas(), maqs, file.name);
+    if (dentroDeClaude && sinTexto) { textos = ['']; LEC.error = 'En esta versión de prueba la lectura automática está apagada. Elija el tipo de documento y llene los datos viendo la imagen. En la página web la lectura es automática.'; }
+    else if (sinTexto) { try { textos = await espera((async () => { const t = await ocr(lienzos, avance, ['6', '4']); if (lienzos.some((c) => c.height > 3500)) { avance('Ticket largo: segunda lectura por tramos…'); t.push(...await ocr(lienzos.flatMap((c) => tramos(c, 2200)), avance, ['6']), ...await ocr(lienzos.flatMap((c) => tramos(c, 1500)), avance, ['6'])); } return t; })(), 400000, 'el lector no respondió'); } catch (x) { textos = ['']; avance(''); LEC.error = 'No se pudo usar el lector automático (' + x.message + '). Cargue los datos viendo la imagen.'; } }
+    LEC.r = leer(textos);
     // Fotos acostadas: se prueba girando la imagen
-    if (!porClaude && !LEC.r.clase && !LEC.error && textos.join('').trim()) for (const g of [270, 90]) { avance('La imagen parece estar girada: probando otra orientación…'); const l2 = lienzos.map((c) => girar(c, g)); const t2 = await ocr(l2, avance, ['6']); if (leerDocumento(t2, empresas(), maqs).clase) { t2.push(...await ocr(l2, avance, ['4']), ...await ocr(l2.map(contraste), avance, ['6'])); LEC.r = leerDocumento(t2, empresas(), maqs); LEC.img = miniatura(l2[0]); break; } }
+    if (sinTexto && !LEC.r.clase && !LEC.error && lienzos.length === 1 && textos.join('').trim()) for (const g of [270, 90]) { avance('La imagen parece estar girada: probando otra orientación…'); const l2 = lienzos.map((c) => girar(c, g)); const t2 = await ocr(l2, avance, ['6']); if (leer(t2).clase) { t2.push(...await ocr(l2, avance, ['4'])); LEC.r = leer(t2); LEC.img = miniatura(l2); break; } }
     if (LEC.error) { LEC.r.aviso = LEC.error; LEC.error = null; }
+    if (paginas > 6) LEC.r.aviso = (LEC.r.aviso || '') + ` El PDF tiene ${paginas} páginas: se leyeron las primeras 6.`;
     if (LEC.r.emp && LEC.r.emp !== ST.emp) { ST.emp = LEC.r.emp; prefs.set('emp', ST.emp); toast('El documento es de ' + emp().nombre + ': se cambió de empresa.', 4500); }
     LEC.sop = (await Store.put('soportes', { nombre: file.name, img: LEC.img, emp: ST.emp }, true)).id;
     pintar(); { const es = $('#lecEstado'); if (es) es.innerHTML = '<div class="aviso pv">La imagen se leyó, pero el registro todavía NO está guardado: confirme los datos y presione Guardar.</div>'; }
+    if (LEC.r.clase === 'NC_FISCAL') { const c = LEC.r.campos; const e = emp(); const zs = zDe(S, e).filter((z) => z.fecha === c.fecha && (!c.maq || !z.maq || z.maq === c.maq || maquinasDe(e).length < 2)); LEC.nc = { c, z: zs[0] || null };
+      modal('Nota de crédito de máquina fiscal', `<div class="lect"><div class="img"><img src="${LEC.img}" alt="Nota de crédito"></div><div><div class="aviso in">Es la nota de crédito Nº <b>${esc(c.num || '')}</b> del ${fechaVE(c.fecha)}, por Bs ${bs(n0(c.base) + n0(c.iva))} (base ${bs(c.base)} + IVA ${bs(c.iva)}), que afecta la factura ${esc(c.afect || '')}. Su monto ya viene dentro del Reporte Z de ese día; aquí se guarda como soporte.</div>
+        ${zs[0] ? `<p>Se encontró el Reporte Z Nº <b>${esc(zs[0].nz)}</b> de esa fecha${n0(zs[0].ncBase) ? `, que declara notas de crédito por Bs ${bs(n0(zs[0].ncBase) + n0(zs[0].ncIva))}` : ', pero ese Z no tiene notas de crédito registradas: revíselo'}.</p><button class="btn" data-a="adjuntarNC">Adjuntar como soporte de ese Reporte Z</button>` : `<div class="aviso pv">Todavía no está cargado el Reporte Z del ${fechaVE(c.fecha)}. Cargue primero el Z y luego vuelva a subir esta nota de crédito para adjuntarla.</div>`}</div></div>`, '<button class="btn sec" data-a="cerrar">Cerrar</button>', true); return; }
     const det = { Z: 'Z', COMPRA: (LEC.r.venta ? 'VENTA_' : 'COMPRA_') + (LEC.r.campos.tipo || 'FAC'), RET_SUF: 'RET' }[LEC.r.clase];
     if (LEC.r.clase === 'RET_PRACT') { modal('Comprobante emitido por la empresa', `<div class="lect"><div class="img"><img src="${LEC.img}" alt="Soporte"></div><div><div class="aviso in">Este comprobante de retención lo emitió la propia empresa a un proveedor. Esas retenciones se registran dentro de la factura de compra (campo "Nº de comprobante"), no como documento aparte.</div></div></div>`, '<button class="btn" data-a="ir" data-v="compras">Ir a Compras</button>', true); return; }
     modal('¿Qué documento es?', `<div class="lect"><div class="img"><img src="${LEC.img}" alt="Soporte cargado"></div><div>${det ? `<div class="aviso ${LEC.r.confianza === 'alta' ? 'ok' : 'pv'}">Se reconoció como <b>${esc(TIPOS_DOC.find((t) => t[0] === det)[1])}</b> (lectura ${esc(LEC.r.confianza)}). Confirme el tipo para revisar los datos.</div>` : `<div class="aviso pv">${esc(LEC.r.aviso)}</div>`}
-      <div style="display:grid;gap:8px">${TIPOS_DOC.map(([k, l]) => `<button class="btn ${k === det ? '' : 'sec'}" data-a="tipoDoc" data-t="${k}" style="text-align:left">${esc(l)}${k === det ? ' · detectado' : ''}</button>`).join('')}</div></div></div>`, '', true);
+      <div class="aviso ${LEC.r.emp ? 'in' : 'pv'}">Se guardará en: <b>${esc(emp().nombre)}</b>${LEC.r.emp ? ' (reconocida en el documento).' : '. No se pudo reconocer la empresa en el documento: verifique que sea la correcta antes de continuar; si no lo es, cierre y cámbiela arriba.'}</div><div style="display:grid;gap:8px">${TIPOS_DOC.map(([k, l]) => `<button class="btn ${k === det ? '' : 'sec'}" data-a="tipoDoc" data-t="${k}" style="text-align:left">${esc(l)}${k === det ? ' · detectado' : ''}</button>`).join('')}</div></div></div>`, '', true);
   } catch (x) { avance(''); toast('No se pudo procesar el archivo: ' + x.message, 6000); }
 }
 function prepararDrop() {
@@ -1420,18 +1520,20 @@ VISTAS.cargar = (e) => tituloVista('Cargar soporte', 'Suba la foto o el PDF que 
   <div class="card"><h3>Para que la lectura salga bien</h3><p class="mini" style="margin:0;line-height:1.6">Foto derecha, completa y con buena luz; el ticket estirado, sin dobleces ni sombras. El sistema comprueba que el IVA sea el 16 % de la base y avisa cuando algo no cuadra. Siempre se muestra la imagen al lado para comparar antes de guardar; si un dato sale mal, se corrige a mano en el mismo formulario.</p></div>`;
 
 /* ───────── CONFIGURACIÓN ───────── */
-ACC.editEmp = (d) => { const e = d.id ? S.empresas.get(d.id) : { id: '', nombre: '', razon: '', rif: '', dir: '', hist: [{ desde: '2000-01', cond: 'ORDINARIO' }], sedes: [], maquinas: [], inicio: hoyISO().slice(0, 7), excIni: 0, retIni: 0, orden: empresas().length + 1 };
+ACC.editEmp = (d) => { if (d.id) setTimeout(async () => { for (const k of ['sello', 'firma']) { const x = await Store.soporte(k + '_' + d.id); const pv = $('#prev_' + k); if (x && pv) pv.src = x.img; } }, 60); const e = d.id ? S.empresas.get(d.id) : { id: '', nombre: '', razon: '', rif: '', dir: '', hist: [{ desde: '2000-01', cond: 'ORDINARIO' }], sedes: [], maquinas: [], inicio: hoyISO().slice(0, 7), excIni: 0, retIni: 0, orden: empresas().length + 1 };
   const condAct = condEn(e, hoyISO().slice(0, 7));
-  abrirForm({ titulo: d.id ? 'Empresa: ' + e.nombre : 'Nueva empresa', v: { ...e, cond: condAct, condDesde: '', sedesTx: (e.sedes || []).join(', '), maqTx: (e.maquinas || []).join(', ') },
+  abrirForm({ titulo: d.id ? 'Empresa: ' + e.nombre : 'Nueva empresa', v: { ...e, cond: condAct, condDesde: '', sedesTx: (e.sedes || []).join(', '), maqTx: maquinasDe(e).map((m) => m + ((e.factIni || {})[m] ? ' = ' + e.factIni[m] : '')).join('\n') },
     campos: [{ k: 'nombre', l: 'Nombre corto', a: 'a6', req: true }, { k: 'rif', l: 'RIF', a: 'a6', req: true }, { k: 'razon', l: 'Razón social', a: 'a12', req: true }, { k: 'dir', l: 'Domicilio fiscal', a: 'a12' },
       { t: 'sec', l: 'Condición ante el SENIAT' }, { t: 'html', html: `<div class="mini">Historial: ${(e.hist || []).map((h) => `${esc(h.cond)} desde ${h.desde === '2000-01' ? 'el inicio' : esc(nombreMes(h.desde))}`).join(' → ')}</div>` }, { k: 'cond', l: 'Condición', t: 'sel', a: 'a6', o: [['ORDINARIO', 'Ordinario (mensual)'], ['ESPECIAL', 'Especial (quincenal, retiene IVA)']] }, { k: 'condDesde', l: 'Si cambió, ¿desde qué mes?', t: 'month', a: 'a6', ay: 'Déjelo vacío si no cambió.' },
-      { t: 'sec', l: 'Operación' }, { k: 'maqTx', l: 'Máquinas fiscales (seriales, separados por coma)', a: 'a6' }, { k: 'sedesTx', l: 'Tiendas o sucursales con el mismo RIF', a: 'a6' }, { k: 'abreDomingo', l: 'Trabaja los domingos', t: 'chk', a: 'a6' }, { k: 'sinExentos', l: 'No debe tener ventas exentas', t: 'chk', a: 'a6' },
+      { t: 'sec', l: 'Operación' }, { k: 'maqTx', l: 'Máquinas fiscales: una por línea, SERIAL = factura inicial', t: 'area', a: 'a6', ay: 'La factura inicial es la primera del primer Reporte Z que se cargue.' }, { k: 'sedesTx', l: 'Tiendas o sucursales con el mismo RIF', a: 'a6' }, { k: 'abreDomingo', l: 'Trabaja los domingos', t: 'chk', a: 'a6' }, { k: 'sinExentos', l: 'No debe tener ventas exentas', t: 'chk', a: 'a6' },
+      ...(e.id ? [{ t: 'sec', l: 'Sello y firma para los comprobantes de retención' }, { t: 'html', html: ['sello', 'firma'].map((k) => `<span style="display:inline-flex;gap:8px;align-items:center;margin:0 18px 6px 0"><b>${k === 'sello' ? 'Sello' : 'Firma'}:</b> <img id="prev_${k}" alt="" style="max-height:46px;max-width:140px;border:1px dashed #c5cbc5;min-width:60px;min-height:30px"> <label class="btn sec ch" style="cursor:pointer">Cargar imagen<input type="file" accept="image/*" data-img="${k}" data-emp="${e.id}" hidden></label></span>`).join('') + '<div class="mini">Imagen PNG con fondo transparente o blanco. Se guarda protegida con la clave del sistema, no en la página pública.</div>' }] : []),
       { t: 'sec', l: 'Saldos iniciales (lo que venía antes de usar el sistema)' }, { k: 'inicio', l: 'Primer mes en el sistema', t: 'month', a: 'a4', req: true }, { k: 'excIni', l: 'Excedente de crédito fiscal', t: 'num', a: 'a4' }, { k: 'retIni', l: 'Retenciones por descontar', t: 'num', a: 'a4' }],
     alGuardar: async (v) => { const hist = [...(e.hist || [])]; if (v.cond !== condAct) { if (!v.condDesde) return 'Indique desde qué mes cambió la condición.'; hist.push({ desde: v.condDesde, cond: v.cond }); }
       const rif = normRif(v.rif); if (!/^[JGVEPC]-\d{8}-\d$/.test(rif)) return 'El RIF no es válido.';
       const id = e.id || sinAc(v.nombre).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24) + '-' + nuevoId().slice(-3);
-      const lst = (t) => t.split(',').map((x) => x.trim()).filter(Boolean);
-      await Store.put('empresas', { ...e, id, nombre: v.nombre, razon: v.razon, rif, dir: v.dir, hist, maquinas: lst(v.maqTx), sedes: lst(v.sedesTx), abreDomingo: v.abreDomingo, sinExentos: v.sinExentos, inicio: v.inicio, excIni: v.excIni, retIni: v.retIni }, true); toast('Empresa guardada.'); } }); };
+      const lst = (t) => t.split(',').map((x) => x.trim()).filter(Boolean); const factIni = {}; const maqs = []; for (const l of v.maqTx.split('\n')) { const [m, f] = l.split(/[=,]/).map((x) => (x || '').trim()); if (!m) continue; maqs.push(m); if (f) factIni[m] = f; }
+      await Store.put('empresas', { ...e, id, nombre: v.nombre, razon: v.razon, rif, dir: v.dir, hist, maquinas: maqs, factIni, sedes: lst(v.sedesTx), abreDomingo: v.abreDomingo, sinExentos: v.sinExentos, inicio: v.inicio, excIni: v.excIni, retIni: v.retIni }, true); toast('Empresa guardada.'); } }); };
+document.addEventListener('change', async (ev) => { const k = ev.target.dataset && ev.target.dataset.img; if (!k || !ev.target.files[0]) return; try { const bmp = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('imagen no válida')); i.src = URL.createObjectURL(ev.target.files[0]); }); const f = Math.min(1, 520 / bmp.naturalWidth); const c = lienzo(bmp.naturalWidth * f, bmp.naturalHeight * f); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); const img = c.toDataURL('image/png'); if (img.length > 900000) return toast('La imagen es muy pesada. Use una más pequeña.'); await Store.put('soportes', { id: k + '_' + ev.target.dataset.emp, img, emp: ev.target.dataset.emp, tipo: k }, true); const pv = $('#prev_' + k); if (pv) pv.src = img; toast((k === 'sello' ? 'Sello' : 'Firma') + ' guardado.'); } catch (x) { toast('No se pudo cargar la imagen: ' + x.message); } });
 ACC.respaldo = () => { const o = { version: VERSION, fecha: new Date().toISOString() }; for (const k in S) o[k] = lista(S[k]); descargar(new Blob([JSON.stringify(o)], { type: 'application/json' }), `RESPALDO_FISCAL_FERMIL_${hoyISO()}.json`); toast('Respaldo descargado.'); };
 ACC.guardarUsuarios = async () => { const emails = [], roles = {}, nombres = {}; for (const l of $('#usrTx').value.split('\n')) { const [m, r, n] = l.split(',').map((x) => (x || '').trim()); if (!/@/.test(m)) continue; const k = m.toLowerCase(); emails.push(k); roles[k] = /admin/i.test(r) ? 'admin' : 'operador'; if (n) nombres[k] = n; } await Store.put('config', { id: 'usuarios', emails, roles, nombres }); toast('Usuarios guardados.'); };
 ACC.borrarTodo = () => confirmar('Borrar todos los datos de prueba', 'Se eliminarán todas las ventas, compras, retenciones, bancos y cierres guardados en este navegador. Las empresas se conservan. Descargue un respaldo antes si quiere conservarlos.', 'Borrar todo', async () => { for (const c of [...COLS_PER, 'periodos']) for (const d of lista(S[c])) await Store.del(c, d.id); toast('Datos borrados.'); });
