@@ -190,7 +190,7 @@ const signo = (t) => (t === 'NC' ? -1 : 1);
 /* ───────── Empresas, condición y períodos ───────── */
 const EMPRESAS_INI = [
   { id: 'esquina', nombre: 'La Esquina del Constructor', razon: 'INVERSIONES LA ESQUINA DEL CONSTRUCTOR, C.A', rif: 'J-40239921-9', dir: 'CR 5TA ESQUINA CALLE 10 EDIF ABBOUD PISO P/B LOCAL 4 Y 5 SECTOR LA ARENOSA, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }, { desde: '2026-11', cond: 'ORDINARIO' }], sedes: [], maquinas: ['ÚNICA'], factIni: { 'ÚNICA': '023511' }, orden: 1 },
-  { id: 'centro', nombre: 'Fermil Centro', razon: 'INVERSIONES FERMIL CENTRO, C.A', rif: 'J-40816397-7', dir: 'AV UNDA ENTRE CARRERAS 10 Y 11 LOCAL S/N BARRIO MATURIN, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }], sedes: [], maquinas: ['Z7C7041022', 'CAJA-1'], factIni: { Z7C7041022: '00013889', 'CAJA-1': '019160' }, orden: 2 },
+  { id: 'centro', nombre: 'Inversiones Fermil Centro', razon: 'INVERSIONES FERMIL CENTRO, C.A', rif: 'J-40816397-7', dir: 'AV UNDA ENTRE CARRERAS 10 Y 11 LOCAL S/N BARRIO MATURIN, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }], sedes: [], maquinas: ['Z7C7041022', 'CAJA-1'], factIni: { Z7C7041022: '00013889', 'CAJA-1': '019160' }, orden: 2 },
   { id: 'fermil', nombre: 'Inversiones Fermil', razon: 'INVERSIONES FERMIL, C.A', rif: 'J-40025035-8', dir: 'CTRA NACIONAL VIA BARINAS CALLE 1 LOCAL S/N BARRIO BRISAS DE COROMOTO, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }], sedes: [], maquinas: ['Z7C0037834'], factIni: { Z7C0037834: '00019960' }, orden: 3 },
   { id: 'hotel', nombre: 'Hotel Brisas Colonial', razon: 'HOTEL BRISAS COLONIAL, C.A.', rif: 'J-40584545-7', dir: 'CTRA NACIONAL VIA BARINAS LOCAL S/N BARRIO BRISAS DE COROMOTO, GUANARE, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ORDINARIO' }], sedes: [], abreDomingo: true, sinExentos: true, orden: 4 },
   { id: 'biscucuy', nombre: 'Ferreagro Fermil Biscucuy', razon: 'FERREAGRO FERMIL BISCUCUY, C.A', rif: 'J-50096035-2', dir: 'AV BOLIVAR ENTRE CALLES PAEZ Y NEGRO PRIMERO CASA S/N SECTOR CENTRO, BISCUCUY, PORTUGUESA', hist: [{ desde: '2000-01', cond: 'ESPECIAL' }, { desde: '2026-11', cond: 'ORDINARIO' }], sedes: [], maquinas: ['Z7C0024685'], factIni: { Z7C0024685: '00030243' }, orden: 5 },
@@ -715,7 +715,7 @@ if (typeof module !== 'undefined') module.exports = { fechaLimite, alertasCalend
 // Al subir el sistema a internet se pega aquí la configuración de Firebase. Con null funciona en MODO DE PRUEBA (datos solo en este navegador).
 const FB_CONFIG = { apiKey: "AIzaSyBwQlWtk23peLfFouSLxJV4HNsZOdhJGk4", authDomain: "control-fiscal-fermil-8cf33.firebaseapp.com", projectId: "control-fiscal-fermil-8cf33", storageBucket: "control-fiscal-fermil-8cf33.firebasestorage.app", messagingSenderId: "966112462370", appId: "1:966112462370:web:8127372660dd828270ec7b" };
 const ADMINS = ['administracionfermil@gmail.com'];
-const VERSION = '1.2';
+const VERSION = '1.3';
 
 const S = { empresas: new Map(), ventas: new Map(), compras: new Map(), ret: new Map(), banco: new Map(), periodos: new Map(), config: new Map() };
 const COLS_PER = ['ventas', 'compras', 'ret', 'banco'];
@@ -788,7 +788,8 @@ const Store = {
     ST.listo = true; arrancar();
   },
   // Completa datos nuevos de las empresas ya creadas (seriales y factura inicial de cada máquina)
-  async migrar() { for (const ini of EMPRESAS_INI) { const e = S.empresas.get(ini.id); if (e && ini.factIni && !e.factIni) await this.put('empresas', { ...e, factIni: ini.factIni, maquinas: [...new Set([...(ini.maquinas || []), ...(e.maquinas || [])])] }, true); } },
+  async migrar() { { const c = S.empresas.get('centro'); if (c && c.nombre === 'Fermil Centro') await this.put('empresas', { ...c, nombre: 'Inversiones Fermil Centro' }, true); }
+    for (const ini of EMPRESAS_INI) { const e = S.empresas.get(ini.id); if (e && ini.factIni && !e.factIni) await this.put('empresas', { ...e, factIni: ini.factIni, maquinas: [...new Set([...(ini.maquinas || []), ...(e.maquinas || [])])] }, true); } },
   // Trae meses más antiguos cuando se consulta un período anterior al cargado
   ampliar(per) { if (this.modo !== 'firebase' || per >= this.desde) return; this.desde = addMes(per, -1); this.subs.forEach((f) => f()); this.subs = []; for (const c of COLS_PER) S[c].clear(); ST.listo = false; this.suscribir(); },
 };
