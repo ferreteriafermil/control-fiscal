@@ -715,7 +715,7 @@ if (typeof module !== 'undefined') module.exports = { fechaLimite, alertasCalend
 // Al subir el sistema a internet se pega aquí la configuración de Firebase. Con null funciona en MODO DE PRUEBA (datos solo en este navegador).
 const FB_CONFIG = { apiKey: "AIzaSyBwQlWtk23peLfFouSLxJV4HNsZOdhJGk4", authDomain: "control-fiscal-fermil-8cf33.firebaseapp.com", projectId: "control-fiscal-fermil-8cf33", storageBucket: "control-fiscal-fermil-8cf33.firebasestorage.app", messagingSenderId: "966112462370", appId: "1:966112462370:web:8127372660dd828270ec7b" };
 const ADMINS = ['administracionfermil@gmail.com'];
-const VERSION = '1.3';
+const VERSION = '1.4';
 
 const S = { empresas: new Map(), ventas: new Map(), compras: new Map(), ret: new Map(), banco: new Map(), periodos: new Map(), config: new Map() };
 const COLS_PER = ['ventas', 'compras', 'ret', 'banco'];
@@ -964,13 +964,13 @@ function formZ(e, d, extra = {}) {
   const nuevo = !d; const px = nuevo ? proximoZ(S, e, extra.maq) : null;
   const v = d ? { ...d } : { tipo: 'Z', emp: e.id, fecha: (px && px.fecha) || hoyISO(), maq: (px && px.maq) || (e.maquinas || [])[0] || '', sede: (px && px.sede) || (e.sedes || [])[0] || '', nz: (px && px.nz) || '', desde: (px && px.desde) || '', hasta: '', exento: 0, base: 0, iva: 0, ncBase: 0, ncIva: 0, ncExento: 0, igtfBase: 0, igtf: 0, ...extra.campos };
   if (!v.per) { v.per = v.fecha.slice(0, 7); v.q = qDeFecha(v.fecha); } if (extra.sop) v.sop = extra.sop;
-  v.total = r2(n0(v.exento) + n0(v.base) + n0(v.iva));
+  v.total = r2(n0(v.exento) + n0(v.base) + n0(v.iva)); v.totalTicket = r2(v.total + n0(v.igtf));
   const campos = [{ k: 'fecha', l: 'Fecha del Z', t: 'date', a: 'a3', req: true }, { k: 'maq', l: 'Máquina fiscal (serial)', a: 'a3', lista: maquinasDe(e), ay: 'Si la tienda tiene una sola, puede dejarlo vacío.' }, { k: 'nz', l: 'Nº de Reporte Z', a: 'a3', req: true },
     ...((e.sedes || []).length ? [{ k: 'sede', l: 'Tienda / sede', t: 'sel', a: 'a3', o: e.sedes.map((x) => [x, x]) }] : []),
     { k: 'desde', l: 'Factura inicial', a: 'a3', ay: 'Se propone la siguiente a la última del Z anterior.' }, { k: 'hasta', l: 'Factura final', a: 'a3', req: true },
-    { t: 'sec', l: 'Ventas del día' }, { k: 'exento', l: 'Ventas exentas', t: 'num', a: 'a3' }, { k: 'base', l: 'Base imponible (16 %)', t: 'num', a: 'a3' }, { k: 'iva', l: 'IVA', t: 'num', a: 'a3' }, { k: 'total', l: 'Total ventas', t: 'num', a: 'a3', ro: true },
+    { t: 'sec', l: 'Ventas del día' }, { k: 'exento', l: 'Ventas exentas', t: 'num', a: 'a3' }, { k: 'base', l: 'Base imponible (16 %)', t: 'num', a: 'a3' }, { k: 'iva', l: 'IVA', t: 'num', a: 'a3' }, { k: 'total', l: 'Total ventas (sin IGTF)', t: 'num', a: 'a3', ro: true },
     { t: 'sec', l: 'Notas de crédito que trae el Z (si hubo)' }, { k: 'ncBase', l: 'Base de las NC', t: 'num', a: 'a3' }, { k: 'ncIva', l: 'IVA de las NC', t: 'num', a: 'a3' }, { k: 'ncNum', l: 'Nº de la(s) NC', a: 'a3' }, { k: 'ncSoporte', l: 'Tengo la factura original y la NC', t: 'chk', a: 'a3' },
-    { t: 'sec', l: 'IGTF (pagos en divisas)' }, { k: 'igtfBase', l: 'Monto cobrado en divisas (Bs)', t: 'num', a: 'a3' }, { k: 'igtf', l: 'IGTF 3 %', t: 'num', a: 'a3' },
+    { t: 'sec', l: 'IGTF (pagos en divisas)' }, { k: 'igtfBase', l: 'Monto cobrado en divisas (Bs)', t: 'num', a: 'a3' }, { k: 'igtf', l: 'IGTF 3 %', t: 'num', a: 'a3' }, { k: 'totalTicket', l: 'TOTAL VENTA del ticket (ventas + IGTF)', t: 'num', a: 'a6', ro: true, ay: 'Debe coincidir con el TOTAL VENTA impreso. El IGTF no entra en el libro de IVA: se declara aparte.' },
     ...camposDeclara(e, v)];
   const avisar = (val) => { const prev = zDe(S, e).filter((z) => z.maq === val.maq && z.id !== val.id && (soloNum(z.nz) || 0) < (soloNum(val.nz) || 1e12)).sort((a, b) => soloNum(a.nz) - soloNum(b.nz)).pop(); const el = $('#favisos'); if (!el) return; let h = extra.aviso || '';
     if (prev) { const ha = soloNum(prev.hasta), de = soloNum(val.desde), za = soloNum(prev.nz), zb = soloNum(val.nz);
@@ -982,11 +982,11 @@ function formZ(e, d, extra = {}) {
   abrirForm({ titulo: nuevo ? 'Nuevo Reporte Z' : `Reporte Z Nº ${d.nz}`, campos, v, img: extra.img || null, aviso: extra.aviso || '',
     alCambiar: (val, k) => { alFecha(val, k); if (k === 'base') val.iva = r2(val.base * 0.16); if (k === 'ncBase') val.ncIva = r2(val.ncBase * 0.16); if (k === 'igtfBase') val.igtf = r2(val.igtfBase * 0.03);
       if (k === 'maq' && nuevo) { const p = proximoZ(S, e, val.maq); if (p && p.maq === val.maq) { val.nz = p.nz; val.desde = p.desde; } }
-      val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); avisar(val); },
+      val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); val.totalTicket = r2(val.total + n0(val.igtf)); avisar(val); },
     alGuardar: async (val) => { const er = validarPeriodo(e, val, d); if (er) return er; if (!val.maq) val.maq = maquinasDe(e)[0] || 'ÚNICA';
       if (zDe(S, e).some((z) => z.id !== val.id && z.maq === val.maq && soloNum(z.nz) === soloNum(val.nz))) return `Ya existe el Reporte Z Nº ${val.nz} de la máquina ${val.maq}.`;
       if (soloNum(val.hasta) !== null && soloNum(val.desde) !== null && soloNum(val.hasta) < soloNum(val.desde)) return 'La factura final no puede ser menor que la inicial.';
-      delete val.total; await Store.put('ventas', { ...val, tipo: 'Z', emp: e.id }, true);
+      delete val.total; delete val.totalTicket; await Store.put('ventas', { ...val, tipo: 'Z', emp: e.id }, true);
       if (val.maq && !(e.maquinas || []).includes(val.maq)) await Store.put('empresas', { ...e, maquinas: [...(e.maquinas || []), val.maq] }, true);
       toast('Reporte Z guardado.'); },
     eliminar: d ? () => { cerrarModal(); borrarDoc('ventas', d, `Reporte Z Nº ${d.nz}`); } : null });
