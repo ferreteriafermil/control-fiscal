@@ -125,6 +125,7 @@ td .nota{color:var(--gris);font-style:italic;font-size:12px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{.side,.top,.tit .acc,.tabs,.demo,.noimp{display:none!important}.app{display:block}.main{padding:0;max-width:none}body{background:#fff;font-size:11px}th{background:#fff!important;color:#000!important;border:1px solid #000;position:static}td{border:1px solid #000;padding:3px 4px}.tw{border:0;overflow:visible}.card{border:0;padding:0}tr.tot td,.res tr.s td,.res tr.g td{background:#fff!important;color:#000!important}.soloimp{display:block!important}@page{size:letter landscape;margin:10mm}}
 .soloimp{display:none}
+.card.zoomL{grid-template-columns:1fr!important}.card.zoomL .img{max-height:none!important;cursor:zoom-out!important}
 </style>
 </head>
 <body>
@@ -629,23 +630,44 @@ function leerRetIVA(t, empresas) {
   return { clase: practicada ? 'RET_PRACT' : 'RET_SUF', emp: mia ? mia.id : null, confianza: lin.length ? 'media' : 'baja', aviso: lin.length ? '' : 'No se pudieron leer las líneas del comprobante; complete los montos a mano.',
     campos: { fecha, comp, rif: practicada ? sujeto : agente, lineas: lin } };
 }
-function leerDocCompra(t, tipo, empresas) {
-  const plano = t.replace(/\s+/g, ' '); const R = rifsDe(t); const propios = new Set(empresas.map((x) => rifKey(x.rif)));
-  const prov = R.find((r) => !propios.has(rifKey(r))) || null; const dest = R.find((r) => propios.has(rifKey(r))); const mia = dest ? empresas.find((x) => rifKey(x.rif) === rifKey(dest)) : null;
-  const g = (re) => { const m = plano.match(re); return m ? m[1] : null; };
-  const control = g(/(?:control|ctrl)[^\d]{0,20}(\d{2}-?\d{5,8})/i) || g(/\b(\d{2}-\d{5,8})\b/);
-  const fechaTxt = g(/Fecha\s+(?:de\s+)?Emisi[oó]n[^\d]{0,30}(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})/i) || g(FECHARE);
-  let numero = tipo === 'NC' ? g(/Nota\s+de\s+Cr[eé]dito\s*[:Nº°.o]*\s*(\d+)/i) : tipo === 'ND' ? g(/Nota\s+de\s+D[eé]bito[^\d]{0,16}(\d{1,10})/i) : g(/Factura\s*(?:N[º°o.]*|Nro\.?|Num\.?)?\s*[:#]?\s*(\d{3,12})/i) || g(/N[º°o]\s*(?:de\s*)?Factura[:\s]*(\d+)/i);
-  const afect = g(/Aplicado\s+a\s+Factura:?\s*(\d+)/i) || g(/Factura\s+(?:Afectada|Origen)[^\d]{0,30}(\d+)/i);
-  const base = num(g(/Base\s+Imponible[^\d]{0,20}([\d.]+,\d{2})/i) || g(/Sub-?Total[:\s]*(?:Bs\.?\s*)?([\d.]+,\d{2})/i));
-  const iva = num(g(/I\.?V\.?A\.?\s*\(?\s*\d{1,2}(?:[.,]\d+)?\s*%\)?[^\d]{0,12}([\d.]+,\d{2})/i) || g(/I\.?V\.?A\.?[:\s]*(?:Bs\.?\s*)?([\d.]+,\d{2})/i));
-  const total = num(g(/Total\s+a\s+Pagar[^\d]{0,12}([\d.]+,\d{2})/i) || g(/Total\s+(?:General|Factura|Bs\.?)?[:\s]*(?:Bs\.?\s*)?([\d.]+,\d{2})/i));
-  const exento = num(g(/Exento[^\d]{0,15}([\d.]+,\d{2})/i)) || 0;
-  let nombre = ''; const cand = t.split(/\r?\n/).find((l) => /\b(C\.?\s?A\.?|S\.?\s?A\.?|F\.?P\.?)\s*$/i.test(l.trim()) && !empresas.some((x) => sinAc(l).toUpperCase().includes(sinAc(x.razon).toUpperCase().split(',')[0])));
-  if (cand) nombre = cand.trim().replace(/\s{2,}.*/, '');
-  const ok = base !== null && iva !== null && Math.abs(iva - base * 0.16) < 1;
-  return { clase: 'COMPRA', emp: mia ? mia.id : null, confianza: ok ? 'media' : 'baja', aviso: ok ? 'Revise el número de factura y el proveedor antes de guardar.' : 'La lectura de este documento es parcial: complete o corrija los campos viendo la imagen.',
-    campos: { tipo, fecha: aISO(fechaTxt), rif: prov, prov: nombre, num: numero, control, afect, exento, base: base ?? (total !== null && iva !== null ? r2(total - iva - exento) : null), iva: iva ?? (base !== null ? r2(base * 0.16) : null) } };
+const puntajeFactura = (t) => [/FACTURA/i, /R\.?\s?I\.?\s?F\b/i, /TOTAL/i, /IMPONIBLE|EXENTO/i, /CONTROL/i, /I\.?V\.?A\b/i, /RAZ[OÓ]N\s+SOCIAL/i].filter((re) => re.test(t)).length;
+// Lee una factura de compra. "t" puede ser un texto o varios (varias pasadas del lector sobre la misma página); "provs" es el directorio [{rif, prov}]
+function leerDocCompra(t, tipo, empresas, provs = []) {
+  const T = (Array.isArray(t) ? t : [t]).filter(Boolean); const todo = T.join('\n'); const plano = todo.replace(/\s+/g, ' ');
+  const propios = new Set(empresas.map((x) => rifKey(x.rif))); const R = rifsDe(todo); const soloDig = todo.replace(/[^\d]/g, ' ').replace(/\s+/g, ' '); const pegado = todo.replace(/[\s.\-]/g, '');
+  const dest = R.find((r) => propios.has(rifKey(r))); const mia = dest ? empresas.find((x) => rifKey(x.rif) === rifKey(dest)) : null;
+  let prov = null, nombre = '';
+  // 1) el proveedor se busca primero en el directorio: basta con que aparezcan los 9 dígitos de su RIF
+  const conoc = provs.filter((x) => !propios.has(rifKey(x.rif))).map((x) => { const d = rifKey(x.rif).slice(1); const k = pegado.indexOf(d); return k < 0 ? null : { x, k }; }).filter(Boolean).sort((a, b) => a.k - b.k)[0];
+  if (conoc) { prov = normRif(conoc.x.rif); nombre = conoc.x.prov; }
+  if (!prov) prov = R.find((r) => !propios.has(rifKey(r))) || null;
+  if (!prov) { const m = plano.match(/R\.?\s?I\.?\s?F\.?\s*[:.]?\s*\S?\s?-?\s?(\d{8})\s?-\s?(\d)\b/i); if (m && !propios.has('J' + m[1] + m[2])) prov = 'J-' + m[1] + '-' + m[2]; }
+  const voto = (arr, pref) => { const c = new Map(); arr.filter((x) => x !== null && x !== undefined && x !== '').forEach((x) => c.set(x, (c.get(x) || 0) + 1)); return [...c.entries()].sort((a, b) => b[1] - a[1] || (pref ? pref(b[0]) - pref(a[0]) : 0)).map((x) => x[0]); };
+  const gAll = (re) => { const out = []; for (const x of T) { const m = x.replace(/[ \t]+/g, ' ').match(re); if (m) out.push(m[1]); } return out; };
+  // número, control y fecha
+  const numRe = tipo === 'NC' ? /Nota\s+de\s+Cr[eé]dito\s*[:Nº°.o#]*\s*(?:SERIE\s+)?([A-Z]{0,2}-?\d{2,12})\b/i : tipo === 'ND' ? /Nota\s+de\s+D[eé]bito\s*[:Nº°.o#]*\s*(?:SERIE\s+)?([A-Z]{0,2}-?\d{2,12})\b/i : /Factura\s*(?:N[º°o.]*|Nro\.?|Num\.?)?\s*[:#]?\s*(?:SERIE\s+)?([A-Z]{0,2}-?\d{3,12})\b/i;
+  const serie = []; for (const x of T) { const m = x.match(/Factura\s*[:#]?\s*SERIE\s+([A-Z])([A-Z0-9]{5,7})\b/i); if (m) { const d = m[2].toUpperCase().replace(/[ODQ]/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8'); if (/^\d{6}$/.test(d)) serie.push(m[1].toUpperCase() + d); } }
+  const numero = voto([...serie, ...gAll(numRe), ...(tipo === 'FAC' ? gAll(/N[º°o]\s*(?:de\s*)?Factura[:\s]*([A-Z]{0,2}-?\d{3,12})\b/i) : [])], (x) => x.length)[0] || null;
+  const ctrls = []; for (const x of T) { const L = x.split(/\r?\n/); L.forEach((l, k) => { const re = /(?<![\d\-])(\d{2})\s?-((?:\s?\d){6,8})(?![\d\-?]|\s?\d)/g; let m; while ((m = re.exec(l))) ctrls.push({ v: m[1] + '-' + m[2].replace(/\s/g, ''), k: k / Math.max(1, L.length), c: /control|ctrl/i.test(L.slice(Math.max(0, k - 2), k + 1).join(' ')) }); }); }
+  const control = voto(ctrls.filter((x) => x.c || x.k < 0.3).map((x) => x.v))[0] || (plano.match(/(?:control|ctrl)[^\d]{0,20}(\d{2}-?\d{5,8})/i) || [])[1] || null;
+  const fechas = []; for (const x of T) for (const l of x.split(/\r?\n/)) { if (/VENC/i.test(l) && !/EMISI/i.test(l)) { const antes = l.split(/VENC/i)[0]; const m = antes.match(FECHARE); if (m) fechas.push(aISO(m[1])); continue; } const re = /\b(\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{4})\b/g; let m; while ((m = re.exec(l))) fechas.push(aISO(m[1])); }
+  const hoy = new Date().toISOString().slice(0, 10); const fecha = voto(fechas.filter((f) => f && validISO(f) && f <= hoy && f >= String(+hoy.slice(0, 4) - 2)))[0] || null;
+  const afect = (plano.match(/Aplicado\s+a\s+Factura:?\s*([A-Z]{0,2}\d+)/i) || plano.match(/Factura\s+(?:Afectada|Origen)[^\d]{0,30}(\d+)/i) || [])[1] || null;
+  // montos: en cada renglón con etiqueta se toma el último monto (la columna en bolívares cuando la factura trae también dólares)
+  const C = { B: [], E: [], I: [], S: [], TT: [] }; const AM = /(?<![\d.,])\d{1,3}(?:\.?\d{3})*,\d{2}(?!\d)/g;
+  for (const x of T) for (let l of x.split(/\r?\n/)) { l = l.replace(/(\d)([.,])\s(\d)/g, '$1$2$3').replace(/(?<![\d.,])(\d{1,2}) (\d{1,2}\.\d{3},\d{2})(?!\d)/g, (m, a, b) => (a.length + b.indexOf('.') <= 3 ? a + b : m)).replace(/(?<![\d.,])(\d{1,3}) (\d{3},\d{2})(?!\d)/g, '$1$2'); const et = /BASE\s+IMPO/i.test(l) ? 'B' : /EXENT[OA]S?\b/i.test(l) ? 'E' : /AL[I1l]CUOTA|\b[I1l]\.?\s?V\.?\s?A\.?\s*\(?\s*\d{1,2}(?:[.,]\d+)?\s*%|^\W*I\.?V\.?A\b/i.test(l) && !/BASE/i.test(l) ? 'I' : /TOTAL\s*A\s*PAGAR|TOTAL\s+(GENERAL|FACTURA|BS)|^\W*TOTAL\W/i.test(l) ? 'TT' : /SUB-?\s?TOTAL/i.test(l) ? 'S' : null; if (!et) continue;
+    const pos = l.search(/BASE\s+IMPO|EXENT|AL[I1l]CUOTA|[I1l]\.?\s?V\.?\s?A|SUB-?\s?TOTAL|TOTAL/i); const ms = [...l.slice(pos).matchAll(AM)]; if (!ms.length) continue; const ult = ms[ms.length - 1]; const cola = l.slice(pos).slice(ult.index + ult[0].length, ult.index + ult[0].length + 4);
+    if (ms.length === 1 && /^\s*(\$|USD)/i.test(cola)) continue; C[et].push(num(ult[0])); }
+  const pool = voto([...C.S, ...C.E, ...C.TT]); const tipos = (v) => ['S', 'E', 'TT'].filter((k) => C[k].includes(v)).length;
+  const B = voto(C.B), E = voto(C.E), I = voto(C.I), S = voto(C.S), TT = voto(C.TT); const cerca = (a, b, tol = 0.06) => Math.abs(a - b) <= tol;
+  let base = null, iva = null, exento = null, cuadra = false;
+  busca: for (const b of [...B, ...(B.length ? [] : S)]) for (const e of [...E, 0]) for (const tt of TT) { const i0 = r2(tt - b - e); if (i0 >= -0.01 && (cerca(i0, b * 0.16, Math.max(0.06, b * 0.00002)) || (b === 0 && cerca(i0, 0)) || cerca(i0, b * 0.08, 0.06))) { base = b; exento = e; iva = Math.max(0, I.find((x) => cerca(x, i0, 0.011)) ?? i0); cuadra = true; break busca; } }
+  if (!cuadra) for (const s0 of S) for (const tt of TT) { const i0 = r2(tt - s0); if (cerca(i0, 0)) { const e = E.find((x) => cerca(x, s0)) ; if (e !== undefined || !B.length || B[0] === 0) { base = 0; iva = 0; exento = s0; cuadra = true; } } else { const b = r2(i0 / 0.16); if (b <= s0 + 0.06 && I.some((x) => cerca(x, i0, 0.011))) { base = b; iva = i0; exento = r2(s0 - b); cuadra = true; } } if (cuadra) break; }
+  if (!cuadra && I.length && I[0] === 0 && (!B.length || B[0] === 0) && pool.length) { base = 0; iva = 0; exento = pool[0]; cuadra = tipos(pool[0]) >= 2; }
+  else if (!cuadra) { base = B[0] ?? (S.length ? r2(S[0] - (E[0] || 0)) : null); if (base !== null && base < 0) base = null; exento = E[0] ?? 0; iva = I.find((x) => base !== null && cerca(x, base * 0.16, 0.06)) ?? (base !== null ? r2(base * 0.16) : I[0] ?? null); if (base === null && TT.length && iva !== null && TT[0] - iva - exento > 0) base = r2(TT[0] - iva - exento); }
+  if (!nombre) { const cand = todo.split(/\r?\n/).map((l) => l.trim()).find((l) => /\b(C\.?\s?A\.?|S\.?\s?A\.?|F\.?P\.?|R\.?L\.?)\s*$/i.test(l) && l.length < 60 && !empresas.some((x) => sinAc(l).toUpperCase().includes(sinAc(x.razon).toUpperCase().split(',')[0]))); if (cand) nombre = cand.replace(/\s{2,}.*/, ''); }
+  return { clase: 'COMPRA', emp: mia ? mia.id : null, confianza: cuadra && numero && prov ? 'alta' : cuadra ? 'media' : 'baja', cuadra, aviso: cuadra ? 'Los montos cuadran (base + exento + IVA = total). Revise número de factura, control y proveedor antes de guardar.' : 'La lectura de este documento es parcial: complete o corrija los campos viendo la imagen.',
+    campos: { tipo, fecha, rif: prov, prov: nombre, num: numero, control, afect, exento: exento ?? 0, base, iva } };
 }
 function leerNCFiscal(t, empresas, suelto = false) {
   const plano = t.replace(/\s+/g, ' '); const g = (re) => { const m = plano.match(re); return m ? m[1] : null; };
@@ -721,7 +743,7 @@ function leerLibroCompras(filas) {
   return { docs };
 }
 
-if (typeof module !== 'undefined') module.exports = { retDePeriodo, fechaLimite, alertasCalendario, estadoResultados, leerLibroCompras, limpiarMemo, r2, num, n0, aISO, fechaVE, normRif, money, addMes, finMes, EMPRESAS_INI, condEn, esEspecial, periodosDe, periodoPrevio, libroVentas, libroCompras, resumenIVA, resumenMes, saldoApertura, proximoZ, controlZ, alertas, analisisEscrito, leerZ, leerDocumento, leerEstadoCuenta, candidatosPago, nombreMes, suma };
+if (typeof module !== "undefined") module.exports = { leerDocCompra, puntajeFactura, retDePeriodo, fechaLimite, alertasCalendario, estadoResultados, leerLibroCompras, limpiarMemo, r2, num, n0, aISO, fechaVE, normRif, money, addMes, finMes, EMPRESAS_INI, condEn, esEspecial, periodosDe, periodoPrevio, libroVentas, libroCompras, resumenIVA, resumenMes, saldoApertura, proximoZ, controlZ, alertas, analisisEscrito, leerZ, leerDocumento, leerEstadoCuenta, candidatosPago, nombreMes, suma };
 
 /* ============================================================
    INTERFAZ — almacenamiento, sesión, formularios
@@ -729,7 +751,7 @@ if (typeof module !== 'undefined') module.exports = { retDePeriodo, fechaLimite,
 // Al subir el sistema a internet se pega aquí la configuración de Firebase. Con null funciona en MODO DE PRUEBA (datos solo en este navegador).
 const FB_CONFIG = {"apiKey": "AIzaSyBwQlWtk23peLfFouSLxJV4HNsZOdhJGk4", "authDomain": "control-fiscal-fermil-8cf33.firebaseapp.com", "projectId": "control-fiscal-fermil-8cf33", "storageBucket": "control-fiscal-fermil-8cf33.firebasestorage.app", "messagingSenderId": "966112462370", "appId": "1:966112462370:web:8127372660dd828270ec7b"};
 const ADMINS = ['administracionfermil@gmail.com'];
-const VERSION = '1.6';
+const VERSION = '1.7';
 
 const S = { empresas: new Map(), ventas: new Map(), compras: new Map(), ret: new Map(), banco: new Map(), periodos: new Map(), config: new Map() };
 const COLS_PER = ['ventas', 'compras', 'ret', 'banco'];
@@ -1094,7 +1116,7 @@ ACC.incluirLibro = () => { const e = emp(); const ids = $$('.selRel:checked').ma
       for (const d of D) if (d.fecha.slice(0, 7) > ST.per) return `La factura ${d.num} tiene fecha posterior a ${nombreMes(ST.per)}: no puede declararse en ese mes.`;
       const comps = new Map(); if (esp && v.hacerRet && porRet.length) { if (!/^\d{14}$/.test(v.comp)) return 'El número del primer comprobante debe tener 14 dígitos: año, mes y 8 dígitos de secuencia.'; let sec = +v.comp.slice(6); const usados = new Set(lista(S.compras).filter((d) => d.emp === e.id && d.comp).map((d) => d.comp));
         for (const d of porRet) { const rk = rifKey(d.rif); if (!comps.has(rk)) { let c = v.comp.slice(0, 6) + String(sec++).padStart(8, '0'); while (usados.has(c)) c = v.comp.slice(0, 6) + String(sec++).padStart(8, '0'); comps.set(rk, c); } } }
-      for (const d of D) { const c = comps.get(rifKey(d.rif)); const conR = c && n0(d.iva) > 0 && !d.comp; await Store.put('compras', { ...d, per: ST.per, q: esp ? q : (d.fecha.slice(0, 7) === ST.per ? qDeFecha(d.fecha) : 1), ...(conR ? { comp: c, fechaRet: v.fechaRet, retPct: +v.pct, retMonto: r2(n0(d.iva) * (+v.pct) / 100), sinRet: false, provDir: d.provDir || dirProv(rifKey(d.rif)) } : (esp && !d.comp ? { sinRet: !v.hacerRet } : {})) }, true); }
+      for (const d of D) { const c = comps.get(rifKey(d.rif)); const conR = c && !d.comp; await Store.put('compras', { ...d, per: ST.per, q: esp ? q : (d.fecha.slice(0, 7) === ST.per ? qDeFecha(d.fecha) : 1), ...(conR ? { comp: c, fechaRet: v.fechaRet, retPct: +v.pct, retMonto: r2(n0(d.iva) * (+v.pct) / 100), sinRet: false, provDir: d.provDir || dirProv(rifKey(d.rif)) } : (esp && !d.comp ? { sinRet: !v.hacerRet } : {})) }, true); }
       if (comps.size) { ST.vista = 'retenciones'; ST.tab.retenciones = 'pra'; toast(`${ids.length} factura(s) en el libro y ${comps.size} comprobante(s) de retención emitidos. Ya puede imprimirlos.`, 6000); } else { ST.filtro.compras = 'libro'; toast(`${ids.length} factura(s) incluidas en el libro.`); } } }); };
 ACC.sacarLibro = async (d) => { const e = emp(); const x = S.compras.get(d.id); if (!esAdmin() && estaCerrado(e, x)) return toast('El período está cerrado: solo el administrador puede cambiarlo.'); await Store.put('compras', { ...x, per: 'PEND' }); toast('La factura volvió a la relación de compras.' + (x.comp ? ' Conserva su comprobante de retención.' : '')); };
 ACC.marcarRel = (d, el) => { $$('.selRel').forEach((x) => { x.checked = el.checked; }); };
@@ -1107,7 +1129,7 @@ ACC.editProv = (d) => { const x = d.rk ? dirProveedores().find((p) => rifKey(p.r
 VISTAS.compras = (e) => {
   const esp = esEspecial(e, ST.per); let f = ST.filtro.compras || 'rel'; if (f === 'pend') f = 'rel'; const mias = lista(S.compras).filter((d) => d.emp === e.id);
   const rel = mias.filter((d) => d.per === 'PEND'), lib = mias.filter((d) => d.per === ST.per);
-  const acciones = `<label class="btn" style="cursor:pointer">Cargar facturas (PDF o imagen)<input type="file" id="lecFile2" accept="image/*,application/pdf" hidden></label><button class="btn sec" data-a="nuevaCompra" data-tipo="FAC">+ Factura a mano</button><button class="btn sec" data-a="nuevaCompra" data-tipo="NC">+ Nota de crédito</button><button class="btn sec" data-a="nuevaCompra" data-tipo="ND">+ Nota de débito</button><label class="btn sec" style="cursor:pointer">Importar relación (Excel)<input type="file" id="impCompras" accept=".xls,.xlsx,.csv" hidden></label>`;
+  const acciones = `<label class="btn" style="cursor:pointer">Cargar facturas (PDF o imagen)<input type="file" id="lecFile2" accept="image/*,application/pdf" multiple hidden></label><button class="btn sec" data-a="nuevaCompra" data-tipo="FAC">+ Factura a mano</button><button class="btn sec" data-a="nuevaCompra" data-tipo="NC">+ Nota de crédito</button><button class="btn sec" data-a="nuevaCompra" data-tipo="ND">+ Nota de débito</button><label class="btn sec" style="cursor:pointer">Importar relación (Excel)<input type="file" id="impCompras" accept=".xls,.xlsx,.csv" hidden></label>`;
   const pest = `<div class="tabs">${[['rel', `1 · Relación de compras (${rel.length} sin incluir)`], ['libro', `2 · En el libro de ${nombreMes(ST.per)} (${lib.length})`], ['todas', `Todas (${mias.length})`], ['prov', 'Proveedores']].map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-a="filtro" data-v="compras" data-f="${k}">${esc(l)}</button>`).join('')}</div><div id="lecEstado"></div>`;
   if (f === 'prov') { const P = dirProveedores();
     return tituloVista('Compras', 'Proveedores de todo el grupo', `<button class="btn" data-a="editProv">+ Proveedor</button><label class="btn sec" style="cursor:pointer">Importar proveedores (Excel)<input type="file" id="impProv" accept=".xls,.xlsx,.csv" hidden></label>`) + pest
@@ -1498,17 +1520,36 @@ function prepararTicket(src) {
   const f = Math.min(3, Math.max(0.5, 1500 / rw), 9000 / rh); const c = lienzo(rw * f, rh * f); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, rx, ry, rw, rh, 0, 0, c.width, c.height); return c;
 }
 // Imagen que se guarda como soporte: todas las páginas una debajo de otra
-function miniatura(cs) { cs = Array.isArray(cs) ? cs : [cs]; const w = Math.min(760, Math.max(...cs.map((c) => c.width))); const hs = cs.map((c) => Math.round(c.height * w / c.width)); let total = hs.reduce((a, b) => a + b, 0); const f = Math.min(1, 9000 / total); const m = lienzo(w * f, total * f); const x = m.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, m.width, m.height); let y = 0; cs.forEach((c, i) => { x.drawImage(c, 0, y, w * f, hs[i] * f); y += hs[i] * f; });
+function miniatura(cs, ancho = 760) { cs = Array.isArray(cs) ? cs : [cs]; const w = Math.min(ancho, Math.max(...cs.map((c) => c.width))); const hs = cs.map((c) => Math.round(c.height * w / c.width)); let total = hs.reduce((a, b) => a + b, 0); const f = Math.min(1, 9000 / total); const m = lienzo(w * f, total * f); const x = m.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, m.width, m.height); let y = 0; cs.forEach((c, i) => { x.drawImage(c, 0, y, w * f, hs[i] * f); y += hs[i] * f; });
   let q = 0.6, out = m.toDataURL('image/jpeg', q); while (out.length > 700000 && q > 0.25) { q -= 0.1; out = m.toDataURL('image/jpeg', q); } return out; }
-async function lienzosDe(file) {
+// Página completa (factura tamaño carta): se pasa a gris a un tamaño cercano al del escaneo; la letra se oscurece aparte con gama()
+function prepararPagina(src) { const f = Math.min(1, 2400 / Math.max(src.width, src.height)); const c = lienzo(src.width * f, src.height * f); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height), a = d.data; for (let i = 0; i < a.length; i += 4) { const g = (a[i] * 77 + a[i + 1] * 150 + a[i + 2] * 29) >> 8; a[i] = a[i + 1] = a[i + 2] = g; } x.putImageData(d, 0, 0); return c; }
+function gama(src, g) { const c = lienzo(src.width, src.height); const x = c.getContext('2d'); x.drawImage(src, 0, 0); const d = x.getImageData(0, 0, c.width, c.height), a = d.data; const lut = new Uint8ClampedArray(256); for (let i = 0; i < 256; i++) lut[i] = Math.round(255 * Math.pow(i / 255, 1 / g)); for (let i = 0; i < a.length; i += 4) a[i] = a[i + 1] = a[i + 2] = lut[a[i]]; x.putImageData(d, 0, 0); return c; }
+const recorte = (c, x0, y0, x1, y1) => { const r = lienzo((x1 - x0) * c.width, (y1 - y0) * c.height); r.getContext('2d').drawImage(c, x0 * c.width, y0 * c.height, r.width, r.height, 0, 0, r.width, r.height); return r; };
+// Lee una página de factura: dos pasadas a la página entera y varias más a la zona de los totales y al encabezado, que es donde la letra pequeña suele fallar
+async function leerPaginaFactura(c, avance) {
+  const una = async (l, psm) => (await espera(ocr([l], () => {}, [psm]), 150000, 'el lector no respondió'))[0];
+  avance('leyendo la página…'); const T = [await una(gama(c, 0.6), '6')]; avance('leyendo la página (2ª pasada)…'); T.push(await una(gama(c, 0.6), '4'));
+  if (puntajeFactura(T.join('\n')) < 4) return { T, pobre: true };
+  // ubicación de los totales: por la posición de sus renglones en el texto (proporción de líneas), con margen amplio
+  const L = T[0].split('\n').filter((l) => l.trim()); const idx = L.map((l, k) => (/SUB-?\s?TOTAL|BASE\s+IMPO|EXENT|AL[I1l]CUOTA|TOTAL\s*A\s*PAGAR|TOTAL\s+(GENERAL|FACTURA)/i.test(l) ? k : -1)).filter((k) => k >= 0);
+  let y0 = 0.55, y1 = 0.95; if (idx.length >= 2) { const a = idx[0] / L.length, b = idx[idx.length - 1] / L.length; y0 = Math.max(0, Math.min(a - 0.2, 0.55)); y1 = Math.min(1, Math.max(b + 0.2, 0.9)); }
+  avance('leyendo los totales…'); const tot = recorte(c, 0.3, y0, 1, y1); for (const [g, psm] of [[0.6, '6'], [0.45, '6'], [0.6, '4'], [0.45, '4']]) T.push(await una(gama(tot, g), psm));
+  avance('leyendo el encabezado…'); const cab = recorte(c, 0, 0, 1, 0.36); for (const [g, psm] of [[0.6, '6'], [0.45, '4'], [0.6, '3']]) T.push(await una(gama(cab, g), psm));
+  return { T, pobre: false };
+}
+function rotar(c, g) { const q = g % 180 !== 0; const r = lienzo(q ? c.height : c.width, q ? c.width : c.height); const x = r.getContext('2d'); x.translate(r.width / 2, r.height / 2); x.rotate(g * Math.PI / 180); x.drawImage(c, -c.width / 2, -c.height / 2); return r; }
+const reducir = (c, lado) => { const f = Math.min(1, lado / Math.max(c.width, c.height)); const r = lienzo(c.width * f, c.height * f); const x = r.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, r.width, r.height); return r; };
+async function lienzosDe(file, pagina = false) {
   if (/pdf$/i.test(file.type) || /\.pdf$/i.test(file.name)) {
     await cargarScript(CDN.pdf); pdfjsLib.GlobalWorkerOptions.workerSrc = CDN.pdfw; const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; const out = { lienzos: [], texto: '', textos: [], paginas: pdf.numPages };
     for (let i = 1; i <= Math.min(pdf.numPages, 10); i++) { const pg = await pdf.getPage(i); const tc = await pg.getTextContent(); let y = null; const t0 = out.texto.length; for (const it of tc.items) { if (y !== null && Math.abs(it.transform[5] - y) > 3) out.texto += '\n'; else if (y !== null) out.texto += ' '; out.texto += it.str; y = it.transform[5]; } out.texto += '\n'; out.textos.push(out.texto.slice(t0));
-      const v1 = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: Math.min(3.8, 3400 / Math.max(v1.width, v1.height)) }); const c = lienzo(vp.width, vp.height); await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; out.lienzos.push(prepararTicket(c)); }
+      const v1 = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: Math.min(3.8, 3400 / Math.max(v1.width, v1.height)) }); const c = lienzo(vp.width, vp.height); await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; out.lienzos.push(pagina ? prepararPagina(c) : prepararTicket(c)); }
     return out;
   }
   const bmp = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => mal(new Error('No se pudo abrir la imagen.')); i.src = URL.createObjectURL(file); });
-  const c0 = lienzo(bmp.naturalWidth, bmp.naturalHeight); c0.getContext('2d').drawImage(bmp, 0, 0); return { lienzos: [prepararTicket(c0)], texto: '', textos: [''], paginas: 1 };
+  const c0 = lienzo(bmp.naturalWidth, bmp.naturalHeight); c0.getContext('2d').drawImage(bmp, 0, 0); return { lienzos: [pagina ? prepararPagina(c0) : prepararTicket(c0)], texto: '', textos: [''], paginas: 1 };
 }
 async function imagenDeArchivo(file) { const { lienzos } = await lienzosDe(file); return miniatura(lienzos); }
 function girar(c, g) { const r = lienzo(c.height, c.width); const x = r.getContext('2d'); x.translate(r.width / 2, r.height / 2); x.rotate(g * Math.PI / 180); x.drawImage(c, -c.width / 2, -c.height / 2); return r; }
@@ -1567,6 +1608,7 @@ async function procesarArchivo(file) {
     // Archivo combinado: notas de crédito de máquina fiscal que vienen junto al Reporte Z
     LEC.ncs = []; if (LEC.r.clase === 'Z') { const vistos = new Set(); for (const t of (OCR.paginas || [])) { const n = leerNCFiscal(t, empresas(), true); if (n && n.campos.num && !vistos.has(n.campos.num)) { vistos.add(n.campos.num); LEC.ncs.push(n.campos); } } }
     if (LEC.r.emp && LEC.r.emp !== ST.emp) { ST.emp = LEC.r.emp; prefs.set('emp', ST.emp); toast('El documento es de ' + emp().nombre + ': se cambió de empresa.', 4500); }
+    if (LEC.r.clase === 'COMPRA' && sinTexto && !dentroDeClaude) { avance(''); ST.vista = 'compras'; ST.filtro.compras = 'rel'; pintar(); return procesarLoteCompras(file); }
     LEC.sop = (await Store.put('soportes', { nombre: file.name, img: LEC.img, emp: ST.emp }, true)).id;
     pintar(); { const es = $('#lecEstado'); if (es) es.innerHTML = '<div class="aviso pv">La imagen se leyó, pero el registro todavía NO está guardado: confirme los datos y presione Guardar.</div>'; }
     if (LEC.r.clase === 'NC_FISCAL') { const c = LEC.r.campos; const e = emp(); const zs = zDe(S, e).filter((z) => z.fecha === c.fecha && (!c.maq || !z.maq || z.maq === c.maq || maquinasDe(e).length < 2)); LEC.nc = { c, z: zs[0] || null };
@@ -1580,21 +1622,29 @@ async function procesarArchivo(file) {
 }
 /* Varias facturas de compra en un solo archivo: una tarjeta por página, se corrige y se guardan todas en la relación */
 const LOTE = { filas: [] };
-async function procesarLoteCompras(file) {
-  const est = $('#lecEstado'); const avance = (t) => { const x = $('#lecEstado'); if (x) x.innerHTML = t ? `<div class="aviso in" role="status">${esc(t)}</div>` : ''; };
-  try { avance('Abriendo el archivo…'); const { lienzos, textos, paginas } = await lienzosDe(file); const dentro = !!(window.claude && window.claude.use); LOTE.filas = [];
-    for (const [i, c] of lienzos.entries()) { let t = textos[i] || '';
-      if (t.replace(/\s/g, '').length < 80 && !dentro) { try { t = (await espera(ocr([c], (m) => avance(`Factura ${i + 1} de ${lienzos.length}: ${m}`), ['6', '4']), 180000, 'el lector no respondió')).join('\n'); } catch (x) { t = ''; } }
-      const cl = clasificarTexto(t); const r = t ? leerDocCompra(t, cl === 'NC' || cl === 'ND' ? cl : 'FAC', empresas()) : { campos: { tipo: 'FAC' } };
-      LOTE.filas.push({ img: miniatura([c]), c: r.campos, ok: !!t }); }
-    avance(''); if (paginas > lienzos.length) toast(`El archivo tiene ${paginas} páginas: se tomaron las primeras ${lienzos.length}. Suba el resto en otro archivo.`, 7000); abrirLote(file.name);
+async function procesarLoteCompras(files) { files = Array.isArray(files) ? files : [files]; LOTE.filas = []; for (const [n, f] of files.entries()) await leerLoteArchivo(f, files.length > 1 ? `Archivo ${n + 1} de ${files.length} · ` : ''); const x = $('#lecEstado'); if (x) x.innerHTML = ''; if (LOTE.filas.length) abrirLote(files.length > 1 ? files.length + ' archivos' : files[0].name); }
+async function leerLoteArchivo(file, pref) {
+  const est = $('#lecEstado'); const avance = (t) => { const x = $('#lecEstado'); if (x) x.innerHTML = t ? `<div class="aviso in" role="status">${esc(pref + t)}</div>` : ''; };
+  try { avance('Abriendo el archivo…'); const { lienzos, textos, paginas } = await lienzosDe(file, true); const dentro = !!(window.claude && window.claude.use); const dir = dirProveedores();
+    for (let [i, c] of lienzos.entries()) { let T = [textos[i] || '']; const pre = `Factura ${i + 1} de ${lienzos.length}: `;
+      if (T[0].replace(/\s/g, '').length < 80 && !dentro) { try { const av = (m) => avance(pre + m);
+        let R = await leerPaginaFactura(c, av);
+        if (R.pobre) { // puede venir de cabeza o de lado: se prueba rápido cada giro y se relee el mejor
+          let mejor = { g: 0, p: puntajeFactura(R.T.join('\n')) }; const chico = gama(reducir(c, 1700), 0.6);
+          for (const g of [180, 90, 270]) { av('enderezando la página…'); const t = (await espera(ocr([rotar(chico, g)], () => {}, ['6']), 120000, 'el lector no respondió'))[0]; const p = puntajeFactura(t); if (p > mejor.p) mejor = { g, p }; if (p >= 5) break; }
+          if (mejor.g) { c = rotar(c, mejor.g); R = await leerPaginaFactura(c, av); } }
+        T = R.T;
+      } catch (x) { T = ['']; } }
+      const t = T.join('\n'); const cl = clasificarTexto(t); const r = t.trim() ? leerDocCompra(T, cl === 'NC' || cl === 'ND' ? cl : 'FAC', empresas(), dir) : { campos: { tipo: 'FAC' } };
+      LOTE.filas.push({ img: miniatura([c], 1150), c: r.campos, ok: !!t.trim(), cuadra: !!r.cuadra }); }
+    if (paginas > lienzos.length) toast(`El archivo ${file.name} tiene ${paginas} páginas: se tomaron las primeras ${lienzos.length}. Suba el resto en otro archivo.`, 7000);
   } catch (x) { avance(''); toast('No se pudo procesar el archivo: ' + x.message, 6000); }
 }
 function abrirLote(nombre) { const pv = proveedores(); const inp = (i, k, v, cls = '', extra = '') => `<input data-li="${i}" data-lk="${k}" value="${esc(v ?? '')}" class="${cls}" ${extra} style="width:100%;border:1px solid #c5cbc5;border-radius:7px;padding:7px 8px${cls ? ';text-align:right' : ''}">`;
   const lab = (t, h, a = 4) => `<div style="grid-column:span ${a}"><label style="display:block;font-size:11.5px;font-weight:bold;margin-bottom:2px">${t}</label>${h}</div>`;
   modal(`${LOTE.filas.length} documento(s) de compra · ${nombre}`, `<div class="aviso in">Cada página se tomó como una factura. Compare con la imagen, corrija lo que haga falta y destilde las páginas que no sean facturas. Todas quedan en la relación de compras.</div>` + LOTE.filas.map((f, i) => { const c = f.c || {}; const nom = pv.get(normRif(c.rif || '')) || c.prov || '';
-    return `<div class="card" style="display:grid;grid-template-columns:minmax(220px,340px) 1fr;gap:14px;padding:12px"><div class="img" style="background:#222;border-radius:8px;overflow:auto;max-height:330px"><img src="${f.img}" alt="Página ${i + 1}" style="width:100%;display:block"></div><div>
-      <label style="display:flex;gap:8px;align-items:center;font-weight:bold;color:var(--verde);margin-bottom:8px"><input type="checkbox" data-li="${i}" data-lk="inc" checked> Página ${i + 1}: guardar esta factura ${f.ok ? '' : '<span class="pill pv">NO SE PUDO LEER · llénela a mano</span>'}</label>
+    return `<div class="card" style="display:grid;grid-template-columns:minmax(220px,340px) 1fr;gap:14px;padding:12px"><div><div class="img" style="background:#222;border-radius:8px;overflow:auto;max-height:420px;cursor:zoom-in" title="Toque para agrandar o achicar" onclick="this.closest('.card').classList.toggle('zoomL')"><img src="${f.img}" alt="Página ${i + 1}" style="width:100%;display:block"></div><div class="mini" style="text-align:center">Toque la imagen para agrandarla</div></div><div>
+      <label style="display:flex;gap:8px;align-items:center;font-weight:bold;color:var(--verde);margin-bottom:8px"><input type="checkbox" data-li="${i}" data-lk="inc" checked> Página ${i + 1}: guardar esta factura ${!f.ok ? '<span class="pill pv">NO SE PUDO LEER · llénela a mano</span>' : f.cuadra ? '<span class="pill ok">MONTOS CUADRAN</span>' : '<span class="pill pv">REVISE LOS MONTOS</span>'}</label>
       <div style="display:grid;grid-template-columns:repeat(12,1fr);gap:8px 10px">${lab('Tipo', `<select data-li="${i}" data-lk="tipo" style="width:100%;border:1px solid #c5cbc5;border-radius:7px;padding:7px 8px">${[['FAC', 'Factura'], ['NC', 'Nota de crédito'], ['ND', 'Nota de débito']].map(([a, b]) => `<option value="${a}" ${c.tipo === a ? 'selected' : ''}>${b}</option>`).join('')}</select>`, 3)}${lab('Fecha', inp(i, 'fecha', c.fecha || '', '', 'type="date"'), 3)}${lab('RIF proveedor', inp(i, 'rif', c.rif ? normRif(c.rif) : '', '', 'list="dlProvL"'), 3)}${lab('Nº factura', inp(i, 'num', c.num || ''), 3)}
         ${lab('Proveedor', inp(i, 'prov', nom), 6)}${lab('Nº control', inp(i, 'control', c.control || ''), 3)}${lab('Fact. afectada (solo notas)', inp(i, 'afect', c.afect || ''), 3)}
         ${lab('Exento', inp(i, 'exento', c.exento ? bs(c.exento) : '', 'num', 'inputmode="decimal"'), 3)}${lab('Base imponible', inp(i, 'base', c.base ? bs(c.base) : '', 'num', 'inputmode="decimal"'), 3)}${lab('IVA', inp(i, 'iva', c.iva ? bs(c.iva) : '', 'num', 'inputmode="decimal"'), 3)}${lab('Total', `<input data-li="${i}" data-lk="total" readonly tabindex="-1" value="${bs(n0(c.exento) + n0(c.base) + n0(c.iva))}" style="width:100%;border:1px solid #c5cbc5;border-radius:7px;padding:7px 8px;text-align:right;background:#f1f4f1">`, 3)}</div>
@@ -1613,8 +1663,11 @@ ACC.guardarLoteC = async () => { const e = emp(); const g = (i, k) => $(`[data-l
   const pv = proveedores();
   for (const { d, i } of docs) { const sop = await Store.put('soportes', { nombre: 'compra ' + d.num, img: LOTE.filas[i].img, emp: e.id }, true); await Store.put('compras', { ...d, emp: e.id, per: 'PEND', q: qDeFecha(d.fecha), retPct: 0, retMonto: 0, sop: sop.id }, true); if (!pv.has(d.rif)) { await Store.put('compras', { id: 'prov_' + rifKey(d.rif), emp: '*', per: 'PROV', tipo: 'PROV', rif: d.rif, prov: d.prov, provDir: '' }, true); pv.set(d.rif, d.prov); } }
   cerrarModal(); ST.vista = 'compras'; ST.filtro.compras = 'rel'; pintar(); toast(`${docs.length} factura(s) guardadas en la relación de compras.`, 5000); };
-document.addEventListener('change', async (ev) => { if (ev.target.id === 'lecFile2' && ev.target.files[0]) { const f = ev.target.files[0]; ev.target.value = ''; procesarLoteCompras(f); }
-  if (ev.target.id === 'impProv' && ev.target.files[0]) { try { const filas = await leerHoja(ev.target.files[0]); let n = 0; for (const row of filas) { const cel = row.map((x) => String(x ?? '').trim()); const ir = cel.findIndex((x) => /^[JGVEPC]-?\d{8}-?\d$/i.test(x.replace(/\s/g, ''))); if (ir < 0) continue; const rif = normRif(cel[ir]); const resto = cel.filter((x, j) => j !== ir && x.length > 2); if (!resto.length) continue; const nombre = resto[0].toUpperCase(); const dir = resto.slice(1).sort((a, b) => b.length - a.length)[0] || ''; await Store.put('compras', { id: 'prov_' + rifKey(rif), emp: '*', per: 'PROV', tipo: 'PROV', rif, prov: nombre, provDir: dir }, true); n++; } pintar(); toast(n ? `${n} proveedor(es) cargados.` : 'No se encontró ninguna fila con RIF válido.', 5000); } catch (x) { toast('No se pudo leer el archivo: ' + x.message, 6000); } ev.target.value = ''; } });
+document.addEventListener('change', async (ev) => { if (ev.target.id === 'lecFile2' && ev.target.files[0]) { const f = [...ev.target.files].slice(0, 12); ev.target.value = ''; procesarLoteCompras(f); }
+  if (ev.target.id === 'impProv' && ev.target.files[0]) { try { const filas = await leerHoja(ev.target.files[0]); const docs = new Map(); let malas = 0;
+      for (const row of filas) { const cel = row.map((x) => String(x ?? '').trim()); if (!cel.some(Boolean)) continue; const ir = cel.findIndex((x) => /^[JGVEPC]-?\d{8}-?\d$/i.test(x.replace(/\s/g, ''))); if (ir < 0) { if (!/rif/i.test(cel.join(' '))) malas++; continue; } const rif = normRif(cel[ir].replace(/\s/g, '')); const resto = cel.filter((x, j) => j !== ir && x.length > 2); if (!resto.length) { malas++; continue; }
+        const id = 'prov_' + rifKey(rif); const ya = S.compras.get(id) || {}; docs.set(id, { ...ya, id, emp: '*', per: 'PROV', tipo: 'PROV', rif, prov: resto[0].toUpperCase(), provDir: resto.slice(1).sort((a, b) => b.length - a.length)[0] || ya.provDir || '' }); }
+      if (docs.size) await guardarLote('compras', [...docs.values()]); else pintar(); toast(docs.size ? `${docs.size} proveedor(es) cargados.${malas ? ` ${malas} fila(s) sin RIF válido no se cargaron.` : ''}` : 'No se encontró ninguna fila con RIF válido.', 7000); } catch (x) { toast('No se pudo leer el archivo: ' + x.message, 6000); } ev.target.value = ''; } });
 function prepararDrop() {
   const d = $('#drop'), inp = $('#lecFile'); if (!d) return;
   d.onclick = () => inp.click(); d.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); inp.click(); } };
