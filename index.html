@@ -257,7 +257,7 @@ const suma = (L, k) => r2(L.reduce((a, x) => a + (Number(x[k]) || 0), 0));
 
 /* ───────── Resumen de IVA (estructura de la declaración) ───────── */
 function saldoApertura(S, e, P, prof = 0) {
-  const ini = e.inicio || '2000-01';
+  const ini = e.inicio || '2000-01'; { const propio = getPer(S, e, P); if (propio.ajuste) return { exc: n0(propio.ajuste.excAnt), ret: n0(propio.ajuste.retAnt), origen: 'manual' }; }
   const prev = periodoPrevio(e, P);
   if (P.per < ini || (P.per === ini && P.q !== 2)) return { exc: n0(e.excIni), ret: n0(e.retIni), origen: 'inicial' };
   const c = S.periodos && (S.periodos.get ? S.periodos.get(e.id + '_' + prev.pk) : S.periodos[e.id + '_' + prev.pk]);
@@ -272,6 +272,7 @@ function resumenIVA(S, e, P, apertura) {
   const mk = e.id + '_' + P.pk;
   if (!apertura && _memo.has(mk)) return _memo.get(mk);
   const r = _resumenIVA(S, e, P, apertura || saldoApertura(S, e, P));
+  { const c = getPer(S, e, P); if (c.cerrado && c.manual) { r.excSig = n0(c.excSig); r.retSig = n0(c.retSig); r.pagar = n0(c.pagar); r.manual = true; } }
   if (!apertura) _memo.set(mk, r);
   return r;
 }
@@ -291,8 +292,10 @@ function _resumenIVA(S, e, P, ap) {
   const cuota = bruto > 0 ? bruto : 0, excSig = bruto < 0 ? r2(-bruto) : 0;
   const retDisp = r2(ap.ret + retPeriodo), retAplic = Math.min(cuota, retDisp);
   return { P, apertura: ap, ventas: v, compras: c, debito, credito, excAnt: ap.exc, cuota, excSig, retAnt: ap.ret, retPeriodo, retDisp, retAplic: r2(retAplic), retSig: r2(retDisp - retAplic), pagar: r2(cuota - retAplic),
-    retPracticadas: c.ret, igtf: v.igtf, nRet: rs.length, cobertura: debito > 0 ? r2(credito / debito * 100) : null };
+    retPracticadas: suma(retDePeriodo(S, e, P).map((d) => ({ m: signo(d.tipo) * n0(d.retMonto) })), 'm'), igtf: v.igtf, nRet: rs.length, cobertura: debito > 0 ? r2(credito / debito * 100) : null };
 }
+// Retenciones de IVA practicadas a proveedores que caen en un período: mandan por la fecha del comprobante, aunque la factura aún no esté en el libro
+function retDePeriodo(S, e, P) { return lista(S.compras).filter((d) => d.emp === e.id && n0(d.retMonto) && (d.fechaRet ? d.fechaRet >= P.desde && d.fechaRet <= P.hasta : enPeriodo(d, e, P))); }
 // Resumen de un mes completo (suma de sus períodos)
 function resumenMes(S, e, per) {
   const ps = periodosDe(e, per).map((P) => resumenIVA(S, e, P));
@@ -304,8 +307,8 @@ function resumenMes(S, e, per) {
 
 /* ───────── Calendario SENIAT y estado de las declaraciones ───────── */
 const digitoRif = (e) => String(e.rif || '').replace(/\D/g, '').slice(-1);
-const getCfg = (S, id) => (S.config && S.config.get ? S.config.get(id) : null);
-const getPer = (S, e, P) => (S.periodos && S.periodos.get ? S.periodos.get(e.id + '_' + P.pk) : null) || {};
+function getCfg(S, id) { return S.config && S.config.get ? S.config.get(id) : null; }
+function getPer(S, e, P) { return (S.periodos && S.periodos.get ? S.periodos.get(e.id + '_' + P.pk) : null) || {}; }
 // Fecha límite para declarar un período: la cargada del calendario; para ordinarios, por defecto el día 15 del mes siguiente
 function fechaLimite(S, e, P) {
   const cal = getCfg(S, 'cal_' + P.per.slice(0, 4)); const f = cal && cal.fechas && cal.fechas[digitoRif(e) + '_' + (P.q ? 'E' : 'O') + '_' + P.pk];
@@ -409,6 +412,10 @@ function alertas(S, e, per, hoy = hoyISO()) {
     const sinComp = compras.filter((d) => n0(d.retMonto) > 0 && !d.comp);
     if (sinComp.length) add('media', `${sinComp.length} retención(es) de compras sin número de comprobante`, 'Emita el comprobante (AAAAMM + 8 dígitos) y entréguelo al proveedor dentro de los primeros 2 días hábiles del período siguiente.', 'retenciones');
   }
+  { const rel = lista(S.compras).filter((d) => d.emp === e.id && d.per === 'PEND'); if (rel.length) { const conRet = rel.filter((d) => n0(d.retMonto)); const viejas = rel.filter((d) => d.fecha && d.fecha.slice(0, 7) <= addMes(per, -10));
+    add('info', `${rel.length} factura(s) en la relación de compras sin incluir en ningún libro`, `Crédito fiscal sin aprovechar: Bs ${money(rel.reduce((a, d) => a + signo(d.tipo) * n0(d.iva), 0))}. Selecciónelas en Compras cuando decida declararlas.`, 'compras');
+    if (conRet.length) add('media', `${conRet.length} factura(s) con retención ya emitida que aún no están en el libro de compras`, 'La retención se entera en la quincena del comprobante aunque la factura no esté en el libro. Inclúyalas cuando corresponda para tomar el crédito fiscal. Facturas: ' + conRet.slice(0, 8).map((d) => d.num).join(', '), 'compras');
+    if (viejas.length) add('alta', `${viejas.length} factura(s) de la relación están por cumplir 12 meses`, 'Pasados 12 meses desde su fecha se pierde el derecho al crédito fiscal. Facturas: ' + viejas.slice(0, 8).map((d) => `${d.num} (${fechaVE(d.fecha)})`).join(', '), 'compras'); } }
   // Declaración y previsión
   for (const P of periodosDe(e, per)) {
     const r = resumenIVA(S, e, P); const cerrado = (S.periodos.get ? S.periodos.get(e.id + '_' + P.pk) : null);
@@ -707,7 +714,7 @@ function leerLibroCompras(filas) {
   return { docs };
 }
 
-if (typeof module !== 'undefined') module.exports = { fechaLimite, alertasCalendario, estadoResultados, leerLibroCompras, limpiarMemo, r2, num, n0, aISO, fechaVE, normRif, money, addMes, finMes, EMPRESAS_INI, condEn, esEspecial, periodosDe, periodoPrevio, libroVentas, libroCompras, resumenIVA, resumenMes, saldoApertura, proximoZ, controlZ, alertas, analisisEscrito, leerZ, leerDocumento, leerEstadoCuenta, candidatosPago, nombreMes, suma };
+if (typeof module !== 'undefined') module.exports = { retDePeriodo, fechaLimite, alertasCalendario, estadoResultados, leerLibroCompras, limpiarMemo, r2, num, n0, aISO, fechaVE, normRif, money, addMes, finMes, EMPRESAS_INI, condEn, esEspecial, periodosDe, periodoPrevio, libroVentas, libroCompras, resumenIVA, resumenMes, saldoApertura, proximoZ, controlZ, alertas, analisisEscrito, leerZ, leerDocumento, leerEstadoCuenta, candidatosPago, nombreMes, suma };
 
 /* ============================================================
    INTERFAZ — almacenamiento, sesión, formularios
@@ -715,7 +722,7 @@ if (typeof module !== 'undefined') module.exports = { fechaLimite, alertasCalend
 // Al subir el sistema a internet se pega aquí la configuración de Firebase. Con null funciona en MODO DE PRUEBA (datos solo en este navegador).
 const FB_CONFIG = { apiKey: "AIzaSyBwQlWtk23peLfFouSLxJV4HNsZOdhJGk4", authDomain: "control-fiscal-fermil-8cf33.firebaseapp.com", projectId: "control-fiscal-fermil-8cf33", storageBucket: "control-fiscal-fermil-8cf33.firebasestorage.app", messagingSenderId: "966112462370", appId: "1:966112462370:web:8127372660dd828270ec7b" };
 const ADMINS = ['administracionfermil@gmail.com'];
-const VERSION = '1.4';
+const VERSION = '1.5';
 
 const S = { empresas: new Map(), ventas: new Map(), compras: new Map(), ret: new Map(), banco: new Map(), periodos: new Map(), config: new Map() };
 const COLS_PER = ['ventas', 'compras', 'ret', 'banco'];
@@ -835,23 +842,25 @@ function leerForm() {
   return v;
 }
 function pintarForm(salvo) { for (const c of FORM.campos) { if (!c.k || c.k === salvo) continue; const el = $('#f_' + c.k); if (!el) continue; if (c.t === 'chk') el.checked = !!FORM.v[c.k]; else if (c.t === 'num') { const t = bs(FORM.v[c.k] || 0); if (document.activeElement !== el) el.value = FORM.v[c.k] === '' || FORM.v[c.k] === null || FORM.v[c.k] === undefined ? '' : t; } else if (document.activeElement !== el) el.value = FORM.v[c.k] ?? ''; } }
-function abrirForm({ titulo, campos, v, alCambiar, alGuardar, aviso = '', img = null, guardar = 'Guardar', eliminar = null }) {
-  Object.assign(FORM, { campos, v: { ...v }, alCambiar, alGuardar });
+const guardarBorrador = () => { if (FORM.borr) prefs.set('borrador', { ...FORM.borr, v: FORM.v, t: Date.now() }); };
+function abrirForm({ titulo, campos, v, alCambiar, alGuardar, aviso = '', img = null, guardar = 'Guardar', eliminar = null, borr = null }) {
+  Object.assign(FORM, { campos, v: { ...v }, alCambiar, alGuardar, borr });
   const cuerpoForm = `<div id="favisos">${aviso}</div><div class="form">${campos.map((c) => htmlCampo(c, FORM.v)).join('')}</div>`;
   modal(titulo, img ? `<div class="lect"><div class="img"><img src="${img}" alt="Imagen del soporte cargado"></div><div>${cuerpoForm}</div></div>` : cuerpoForm,
     `<div class="err" id="ferr" role="alert" style="flex-basis:100%;text-align:right;font-weight:bold;min-height:0"></div>${eliminar ? '<button class="btn rojo" id="fdel" style="margin-right:auto">Eliminar</button>' : ''}<button class="btn sec" data-a="cerrar">Cancelar</button><button class="btn" id="fok">${esc(guardar)}</button>`, !!img);
   const cu = $('#capa .cu');
-  cu.addEventListener('input', (ev) => { const k = ev.target.dataset.k; if (!k) return; leerForm(); if (FORM.alCambiar) { FORM.alCambiar(FORM.v, k); pintarForm(k); } });
+  cu.addEventListener('input', (ev) => { const k = ev.target.dataset.k; if (!k) return; leerForm(); if (FORM.alCambiar) { FORM.alCambiar(FORM.v, k); pintarForm(k); } guardarBorrador(); });
   cu.addEventListener('focusout', (ev) => { const k = ev.target.dataset.k; const c = campos.find((x) => x.k === k); if (c && c.t === 'num' && ev.target.value.trim() !== '') ev.target.value = bs(n0(ev.target.value)); });
   cu.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName !== 'TEXTAREA') { ev.preventDefault(); $('#fok').click(); } });
   $('#fok').onclick = async () => {
     const val = leerForm();
     for (const c of campos) if (c.req && (val[c.k] === '' || val[c.k] === null || val[c.k] === undefined)) { $('#ferr').textContent = `No se guardó. Falta completar: ${c.l}.`; const el = $('#f_' + c.k); el.style.borderColor = '#9C0006'; el.style.background = '#FFF3F4'; el.scrollIntoView({ block: 'center' }); el.focus(); toast('Falta completar: ' + c.l); return; }
     $('#fok').disabled = true;
-    try { const e = await FORM.alGuardar(val); if (e) { $('#ferr').textContent = 'No se guardó. ' + e; toast(e, 5000); $('#fok').disabled = false; return; } cerrarModal(); pintar(); } catch (x) { const m = /permission/i.test(x.message || x.code || '') ? 'Su usuario no tiene permiso para guardar. Avise a la administradora.' : 'No se pudo guardar: ' + x.message; $('#ferr').textContent = m; toast(m, 6000); $('#fok').disabled = false; }
+    try { const e = await FORM.alGuardar(val); if (e) { $('#ferr').textContent = 'No se guardó. ' + e; toast(e, 5000); $('#fok').disabled = false; return; } if (FORM.borr) { prefs.set('borrador', null); FORM.borr = null; } cerrarModal(); pintar(); } catch (x) { const m = /permission/i.test(x.message || x.code || '') ? 'Su usuario no tiene permiso para guardar. Avise a la administradora.' : 'No se pudo guardar: ' + x.message; $('#ferr').textContent = m; toast(m, 6000); $('#fok').disabled = false; }
   };
   if (eliminar) $('#fdel').onclick = eliminar;
   if (FORM.alCambiar) { FORM.alCambiar(FORM.v, null); pintarForm(null); }
+  guardarBorrador();
 }
 
 /* ───────── Sesión ───────── */
@@ -904,6 +913,7 @@ function pintar() {
       <div><label>Condición en ${esc(nombreMes(ST.per))}</label>${pillCond(e, ST.per)}</div>
       <div style="margin-left:auto" class="mini">${esc(e.razon)} · ${esc(e.rif)}</div></div>
       ${Store.modo === 'local' ? `<div class="demo">Modo de prueba: los datos se guardan solo en este navegador${Store.sinDisco ? ' (y se pierden al cerrar la página)' : ''}. Use Configuración → Respaldo para no perderlos.</div>` : ''}
+      ${(() => { const b = prefs.get('borrador', null); if (!b || $('.modal')) return ''; const ne = (S.empresas.get(b.emp) || {}).nombre || ''; return `<div class="demo" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>Quedó sin guardar ${esc(b.nombre)} de ${esc(ne)}</b> (${new Date(b.t).toLocaleString('es-VE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}). <button class="btn ch" data-a="contBorr">Continuar donde quedó</button><button class="btn sec ch" data-a="descBorr">Descartar</button></div>`; })()}
       <main class="main" id="main">${(VISTAS[ST.vista] || VISTAS.inicio)(e)}</main></div></div>`;
   $('#selEmp').onchange = (ev) => { ST.emp = ev.target.value; prefs.set('emp', ST.emp); pintar(); };
   $('#selPer').onchange = (ev) => { if (!/^\d{4}-\d{2}$/.test(ev.target.value)) return; ST.per = ev.target.value; Store.ampliar(ST.per); pintar(); };
@@ -911,10 +921,13 @@ function pintar() {
   if (ST.vista === 'cargar' && typeof prepararDrop === 'function') prepararDrop();
 }
 document.addEventListener('click', (ev) => { const b = ev.target.closest('[data-a]'); if (!b) return; const f = ACC[b.dataset.a]; if (f) { ev.preventDefault(); f(b.dataset, b); } });
-document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && $('.modal')) cerrarModal(); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && $('.modal')) ACC.cerrar(); });
 ACC.ir = (d) => { ST.vista = d.v; if (d.tab) ST.tab[d.v] = d.tab; $('#side') && $('#side').classList.remove('ab'); pintar(); window.scrollTo(0, 0); };
 ACC.tab = (d) => { ST.tab[ST.vista] = d.t; pintar(); };
-ACC.cerrar = () => cerrarModal();
+ACC.cerrar = () => { const hab = FORM.borr && $('#fok'); if (hab) { prefs.set('borrador', null); FORM.borr = null; } cerrarModal(); if (hab) pintar(); };
+ACC.descBorr = () => { prefs.set('borrador', null); pintar(); };
+ACC.contBorr = async () => { const b = prefs.get('borrador', null); if (!b) return; if (S.empresas.get(b.emp)) { ST.emp = b.emp; prefs.set('emp', b.emp); } const e = emp(); const sop = b.v && b.v.sop; let img = null; if (sop) { const x = await Store.soporte(sop); img = x && x.img; } const ex = { campos: b.v, img, sop, aviso: '<div class="aviso in">Se recuperó lo que había escrito antes de que se cerrara. Revise y guarde.</div>' };
+  if (b.k === 'Z') formZ(e, null, { ...ex, maq: b.v.maq }); else if (b.k === 'C') formCompra(e, b.tipo, null, ex); else if (b.k === 'V') formVenta(e, b.tipo, null, ex); else formRet(e, null, ex); };
 ACC.salir = () => salir();
 ACC.menu = () => $('#side').classList.toggle('ab');
 ACC.emp = (d) => { ST.emp = d.id; prefs.set('emp', d.id); ST.vista = 'inicio'; pintar(); window.scrollTo(0, 0); };
@@ -952,7 +965,7 @@ const alFecha = (v, k) => { if (k === 'fecha' && v.fecha) { v.per = v.fecha.slic
 function validarPeriodo(e, v, previo) {
   if (!validISO(v.fecha)) return 'La fecha no es válida.';
   v.q = +v.q || qDeFecha(v.fecha);
-  if (!esAdmin() && (estaCerrado(e, v) || (previo && estaCerrado(e, previo)))) return 'Ese período ya está cerrado. Solo el administrador puede modificarlo.';
+  if (!esAdmin() && ((v.per !== 'PEND' && estaCerrado(e, v)) || (previo && previo.per !== 'PEND' && estaCerrado(e, previo)))) return 'Ese período ya está cerrado. Solo el administrador puede modificarlo.';
   return null;
 }
 const htmlSoporte = (v) => ({ t: 'html', html: `<div class="mini">Soporte: <span id="fsop">${v.sop ? 'imagen adjunta' : 'sin imagen'}</span> <label class="btn sec ch" style="cursor:pointer">Adjuntar imagen<input type="file" accept="image/*,application/pdf" id="fsopin" hidden></label></div>` });
@@ -979,7 +992,7 @@ function formZ(e, d, extra = {}) {
     if (Math.abs(n0(val.iva) - n0(val.base) * 0.16) > 0.1) h += `<div class="aviso pv">El IVA no es el 16 % de la base (debería ser Bs ${bs(n0(val.base) * 0.16)}). Verifique contra el ticket.</div>`;
     if (soloNum(val.hasta) !== null && soloNum(val.desde) !== null && soloNum(val.hasta) < soloNum(val.desde)) h += '<div class="aviso er">La factura final no puede ser menor que la inicial.</div>';
     el.innerHTML = h; };
-  abrirForm({ titulo: nuevo ? 'Nuevo Reporte Z' : `Reporte Z Nº ${d.nz}`, campos, v, img: extra.img || null, aviso: extra.aviso || '',
+  abrirForm({ titulo: nuevo ? 'Nuevo Reporte Z' : `Reporte Z Nº ${d.nz}`, campos, v, img: extra.img || null, aviso: extra.aviso || '', borr: nuevo ? { k: 'Z', emp: e.id, nombre: 'un Reporte Z' } : null,
     alCambiar: (val, k) => { alFecha(val, k); if (k === 'base') val.iva = r2(val.base * 0.16); if (k === 'ncBase') val.ncIva = r2(val.ncBase * 0.16); if (k === 'igtfBase') val.igtf = r2(val.igtfBase * 0.03);
       if (k === 'maq' && nuevo) { const p = proximoZ(S, e, val.maq); if (p && p.maq === val.maq) { val.nz = p.nz; val.desde = p.desde; } }
       val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); val.totalTicket = r2(val.total + n0(val.igtf)); avisar(val); },
@@ -1000,7 +1013,7 @@ function formVenta(e, tipo, d, extra = {}) {
     { k: 'rif', l: 'RIF o cédula del cliente', a: 'a3', req: true }, { k: 'cliente', l: 'Nombre o razón social', a: 'a6', req: true }, { k: 'contrib', l: 'Cliente contribuyente', t: 'chk', a: 'a3' },
     { t: 'sec', l: 'Montos' }, { k: 'exento', l: 'Exento', t: 'num', a: 'a2' }, { k: 'base', l: 'Base imponible', t: 'num', a: 'a3' }, { k: 'alic', l: 'Alícuota', t: 'sel', a: 'a2', o: [[16, '16 %'], [8, '8 %'], [31, '31 %']] }, { k: 'iva', l: 'IVA', t: 'num', a: 'a2' }, { k: 'total', l: 'Total', t: 'num', a: 'a3', ro: true }, { k: 'igtf', l: 'IGTF 3 % (si pagó en divisas)', t: 'num', a: 'a3' },
     ...camposDeclara(e, v), htmlSoporte(v)];
-  abrirForm({ titulo: d ? `${nom} Nº ${d.num}` : 'Nueva ' + nom.toLowerCase(), campos, v, img: extra.img || null, aviso: extra.aviso || '',
+  abrirForm({ titulo: d ? `${nom} Nº ${d.num}` : 'Nueva ' + nom.toLowerCase(), campos, v, img: extra.img || null, aviso: extra.aviso || '', borr: d ? null : { k: 'V', tipo, emp: e.id, nombre: 'una ' + nom.toLowerCase() },
     alCambiar: (val, k) => { alFecha(val, k); if (k === 'rif') val.contrib = /^[JG]/i.test(val.rif); if (k === 'base' || k === 'alic') val.iva = r2(val.base * val.alic / 100); if (k === 'anulada' && val.anulada) { val.exento = 0; val.base = 0; val.iva = 0; val.cliente = val.cliente || 'ANULADA'; val.rif = val.rif || 'N/A'; } val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); },
     alGuardar: async (val) => { const er = validarPeriodo(e, val, d); if (er) return er; val.alic = +val.alic; if (/^[JGVEPC]/i.test(val.rif) && val.rif.replace(/\D/g, '').length >= 8) val.rif = normRif(val.rif);
       if (lista(S.ventas).some((x) => x.id !== val.id && x.emp === e.id && x.tipo === tipo && soloNum(x.num) === soloNum(val.num))) return `Ya existe la ${nom.toLowerCase()} Nº ${val.num}.`;
@@ -1033,8 +1046,9 @@ const proveedores = () => { const m = new Map(); for (const d of lista(S.compras
 function formCompra(e, tipo, d, extra = {}) {
   const nom = { FAC: 'Factura de compra', NC: 'Nota de crédito de compra', ND: 'Nota de débito de compra' }[tipo];
   const v = d ? { ...d } : { tipo, emp: e.id, fecha: hoyISO(), rif: '', prov: '', num: '', control: '', afect: '', exento: 0, base: 0, alic: 16, iva: 0, retPct: 75, retMonto: 0, comp: '', fechaRet: '', pago: 'PENDIENTE', fechaPago: '', refPago: '', ...extra.campos };
-  if (!v.per) { v.per = v.fecha.slice(0, 7) > ST.per ? v.fecha.slice(0, 7) : ST.per; v.q = v.fecha.slice(0, 7) === v.per ? qDeFecha(v.fecha) : 1; } if (extra.sop) v.sop = extra.sop;
-  const esp = esEspecial(e, v.per); if (!esp && !d) v.retPct = 0; if (d && d.retPct === undefined) v.retPct = n0(d.retMonto) && n0(d.iva) ? Math.round(n0(d.retMonto) / n0(d.iva) * 100) : 0;
+  if (!v.per) { v.per = 'PEND'; v.q = qDeFecha(v.fecha); } if (extra.sop) v.sop = extra.sop;
+  v.dest = v.per === 'PEND' ? 'PEND' : 'LIBRO'; v.perLibro = v.per === 'PEND' ? ST.per : v.per;
+  const esp = esEspecial(e, v.perLibro); if (!d) v.retPct = 0; if (d && d.retPct === undefined) v.retPct = n0(d.retMonto) && n0(d.iva) ? Math.round(n0(d.retMonto) / n0(d.iva) * 100) : 0;
   v.total = r2(n0(v.exento) + n0(v.base) + n0(v.iva)); v.neto = r2(v.total - n0(v.retMonto) - n0(v.islrMonto));
   const pv = proveedores();
   const campos = [{ k: 'fecha', l: 'Fecha de la factura', t: 'date', a: 'a3', req: true }, { k: 'rif', l: 'RIF del proveedor', a: 'a3', req: true, lista: [...pv.keys()] }, { k: 'prov', l: 'Nombre o razón social', a: 'a6', req: true },
@@ -1042,17 +1056,18 @@ function formCompra(e, tipo, d, extra = {}) {
     { t: 'sec', l: 'Montos' }, { k: 'exento', l: 'Exento / sin crédito', t: 'num', a: 'a2' }, { k: 'base', l: 'Base imponible', t: 'num', a: 'a3' }, { k: 'alic', l: 'Alícuota', t: 'sel', a: 'a2', o: [[16, '16 %'], [8, '8 %'], [31, '31 %']] }, { k: 'iva', l: 'IVA (crédito fiscal)', t: 'num', a: 'a2' }, { k: 'total', l: 'Total factura', t: 'num', a: 'a3', ro: true },
     ...(esp || n0(v.retMonto) ? [{ t: 'sec', l: 'Retención de IVA (la empresa es agente de retención)' }, { k: 'retPct', l: '% a retener', t: 'sel', a: 'a3', o: [[75, '75 % (normal)'], [100, '100 %'], [0, 'No aplica']] }, { k: 'retMonto', l: 'IVA retenido', t: 'num', a: 'a3' }, { k: 'comp', l: 'Nº de comprobante', a: 'a3', ay: 'AAAAMM + 8 dígitos.' }, { k: 'fechaRet', l: 'Fecha de retención', t: 'date', a: 'a3' }] : []),
     { t: 'sec', l: 'Pago al proveedor' }, { k: 'neto', l: 'Neto a pagar', t: 'num', a: 'a3', ro: true }, { k: 'pago', l: 'Estado', t: 'sel', a: 'a3', o: [['PENDIENTE', 'Pendiente'], ['PAGADA', 'Pagada']] }, { k: 'fechaPago', l: 'Fecha de pago', t: 'date', a: 'a3' }, { k: 'refPago', l: 'Referencia / banco', a: 'a3' },
-    ...camposDeclara(e, v), htmlSoporte(v)];
-  abrirForm({ titulo: d ? `${nom} Nº ${d.num}` : 'Nueva ' + nom.toLowerCase(), campos, v, img: extra.img || null, aviso: extra.aviso || '',
-    alCambiar: (val, k) => { if (k === 'fecha' && val.fecha) { if (val.fecha.slice(0, 7) > val.per) val.per = val.fecha.slice(0, 7); val.q = val.fecha.slice(0, 7) === val.per ? qDeFecha(val.fecha) : 1; } if (k === 'rif') { const n = pv.get(normRif(val.rif)); if (n && !val.prov) val.prov = n; }
+    { t: 'sec', l: 'Libro de compras' }, { k: 'dest', l: '¿Va al libro ya?', t: 'sel', a: 'a6', o: [['PEND', 'Todavía no: dejarla en la relación de compras'], ['LIBRO', 'Sí: incluirla en un libro']] }, { k: 'perLibro', l: 'Mes del libro', t: 'month', a: 'a3' }, ...(esp ? [{ k: 'q', l: 'Quincena', t: 'sel', a: 'a3', o: [[1, '1ra (del 1 al 15)'], [2, '2da (del 16 al fin)']] }] : []), { k: 'obs', l: 'Observaciones', a: 'a12' }, htmlSoporte(v)];
+  abrirForm({ titulo: d ? `${nom} Nº ${d.num}` : 'Nueva ' + nom.toLowerCase(), campos, v, img: extra.img || null, aviso: extra.aviso || '', borr: d ? null : { k: 'C', tipo, emp: e.id, nombre: 'una ' + nom.toLowerCase() },
+    alCambiar: (val, k) => { if (k === 'fecha' && val.fecha) { if (val.fecha.slice(0, 7) > val.perLibro) val.perLibro = val.fecha.slice(0, 7); val.q = val.fecha.slice(0, 7) === val.perLibro ? qDeFecha(val.fecha) : 1; } if (k === 'rif') { const n = pv.get(normRif(val.rif)); if (n && !val.prov) val.prov = n; }
       if (k === 'base' || k === 'alic') val.iva = r2(val.base * val.alic / 100);
-      if (esp && (k === 'base' || k === 'alic' || k === 'iva' || k === 'retPct' || k === null && !d)) { val.retMonto = r2(n0(val.iva) * (+val.retPct) / 100); if (val.retMonto > 0 && !val.comp && !d) val.comp = proximoComprobante(e, val.per); if (val.retMonto > 0 && !val.fechaRet) val.fechaRet = val.fecha; if (!val.retMonto && k === 'retPct') val.comp = ''; }
+      if (esp && (k === 'base' || k === 'alic' || k === 'iva' || k === 'retPct' || k === null && !d)) { val.retMonto = r2(n0(val.iva) * (+val.retPct) / 100); if (val.retMonto > 0 && !val.comp && !d) val.comp = proximoComprobante(e, val.perLibro); if (val.retMonto > 0 && !val.fechaRet) val.fechaRet = val.fecha; if (!val.retMonto && k === 'retPct') val.comp = ''; }
       if (k === 'pago' && val.pago === 'PAGADA' && !val.fechaPago) val.fechaPago = hoyISO();
       val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); val.neto = r2(val.total - n0(val.retMonto) - n0(val.islrMonto)); },
-    alGuardar: async (val) => { const er = validarPeriodo(e, val, d); if (er) return er; val.alic = +val.alic; val.retPct = +val.retPct || 0; val.rif = normRif(val.rif); val.sinRet = esp && !val.retPct;
+    alGuardar: async (val) => { val.per = val.dest === 'PEND' ? 'PEND' : val.perLibro; if (val.dest === 'LIBRO' && !/^\d{4}-\d{2}$/.test(val.per || '')) return 'Indique el mes del libro.'; delete val.dest; delete val.perLibro;
+      const er = validarPeriodo(e, val, d); if (er) return er; val.alic = +val.alic; val.retPct = +val.retPct || 0; val.rif = normRif(val.rif); val.sinRet = esp && !val.retPct;
       if (!/^[JGVEPC]-\d{8}-\d$/.test(val.rif)) return 'El RIF del proveedor no es válido. Formato: J-12345678-9.';
       if (lista(S.compras).some((x) => x.id !== val.id && x.emp === e.id && x.tipo === tipo && rifKey(x.rif) === rifKey(val.rif) && (soloNum(x.num) ?? x.num) === (soloNum(val.num) ?? val.num))) return `Esa ${nom.toLowerCase()} ya está cargada (mismo proveedor y número).`;
-      if (val.fecha.slice(0, 7) > val.per) return 'La fecha de la factura es posterior al mes del libro.';
+      if (val.per !== 'PEND' && val.fecha.slice(0, 7) > val.per) return 'La fecha de la factura es posterior al mes del libro.';
       delete val.total; delete val.neto; await Store.put('compras', { ...val, tipo, emp: e.id }, true); toast(nom + ' guardada.'); },
     eliminar: d ? () => { cerrarModal(); borrarDoc('compras', d, `${nom} Nº ${d.num}`); } : null });
 }
@@ -1062,18 +1077,30 @@ ACC.pagar = (d) => { const x = S.compras.get(d.id); const e = emp();
   abrirForm({ titulo: `Pago de la factura ${x.num} · ${x.prov}`, v: { fechaPago: x.fechaPago || hoyISO(), refPago: x.refPago || '', pago: 'PAGADA' }, guardar: 'Marcar pagada',
     campos: [{ t: 'html', html: `<div class="aviso in">Neto a pagar al proveedor: <b>Bs ${bs(netoCompra(x) - n0(x.retMonto) - n0(x.islrMonto))}</b>${n0(x.retMonto) || n0(x.islrMonto) ? ` (total Bs ${bs(netoCompra(x))} menos retención de IVA Bs ${bs(x.retMonto)}${n0(x.islrMonto) ? ' y de ISLR Bs ' + bs(x.islrMonto) : ''})` : ''}</div>` }, { k: 'fechaPago', l: 'Fecha de pago', t: 'date', a: 'a6', req: true }, { k: 'refPago', l: 'Referencia / banco', a: 'a6' }],
     alGuardar: async (val) => { await Store.put('compras', { ...x, pago: 'PAGADA', fechaPago: val.fechaPago, refPago: val.refPago }, true); toast('Pago registrado.'); } }); };
+const libroDe = (e, d) => (d.per === 'PEND' ? '<span class="pill pv">EN RELACIÓN</span>' : `<span class="pill ok">${esc(MESES[+d.per.slice(5, 7) - 1].slice(0, 3).toUpperCase())} ${d.per.slice(0, 4)}${esEspecial(e, d.per) ? ' · Q' + qDe(d) : ''}</span>`);
+ACC.incluirLibro = () => { const e = emp(); const ids = $$('.selRel:checked').map((x) => x.value); if (!ids.length) return toast('Marque primero las facturas que va a incluir en el libro.'); const esp = esEspecial(e, ST.per);
+  const tot = r2(ids.reduce((a, id) => { const d = S.compras.get(id); return a + signo(d.tipo) * n0(d.iva); }, 0)); const hoyQ = hoyISO().slice(0, 7) === ST.per ? qDeFecha(hoyISO()) : 2;
+  abrirForm({ titulo: `Incluir ${ids.length} factura(s) en el libro de ${nombreMes(ST.per)}`, guardar: 'Incluir en el libro', v: { q: hoyQ },
+    aviso: `<div class="aviso in">Crédito fiscal que suma al libro: <b>Bs ${bs(tot)}</b>. Las facturas salen de la relación y quedan en el libro de compras de ${esc(nombreMes(ST.per))}. Si después cambia de opinión, puede devolverlas a la relación mientras el período no esté cerrado.</div>`,
+    campos: esp ? [{ k: 'q', l: 'Quincena en que se declaran', t: 'sel', a: 'a6', o: [[1, '1ra quincena (del 1 al 15)'], [2, '2da quincena (del 16 al fin de mes)']] }] : [],
+    alGuardar: async (v) => { const q = esp ? +v.q : 1; if (!esAdmin() && estaCerrado(e, { per: ST.per, q, fecha: ST.per + (q === 1 ? '-01' : '-16') })) return 'Ese período ya está cerrado.';
+      for (const id of ids) { const d = S.compras.get(id); if (d.fecha.slice(0, 7) > ST.per) return `La factura ${d.num} tiene fecha posterior a ${nombreMes(ST.per)}: no puede declararse en ese mes.`; }
+      for (const id of ids) { const d = S.compras.get(id); await Store.put('compras', { ...d, per: ST.per, q: esp ? q : (d.fecha.slice(0, 7) === ST.per ? qDeFecha(d.fecha) : 1) }, true); } ST.filtro.compras = 'libro'; toast(`${ids.length} factura(s) incluidas en el libro.`); } }); };
+ACC.sacarLibro = async (d) => { const e = emp(); const x = S.compras.get(d.id); if (!esAdmin() && estaCerrado(e, x)) return toast('El período está cerrado: solo el administrador puede cambiarlo.'); await Store.put('compras', { ...x, per: 'PEND' }); toast('La factura volvió a la relación de compras.'); };
+ACC.marcarRel = (d, el) => { $$('.selRel').forEach((x) => { x.checked = el.checked; }); };
 VISTAS.compras = (e) => {
-  const esp = esEspecial(e, ST.per); const f = ST.filtro.compras || 'todas';
-  let rows = lista(S.compras).filter((d) => d.emp === e.id && d.per === ST.per).sort((a, b) => a.fecha.localeCompare(b.fecha) || String(a.num).localeCompare(String(b.num)));
-  const todas = rows; if (f === 'pend') rows = rows.filter((d) => (d.pago || 'PENDIENTE') === 'PENDIENTE' && d.tipo === 'FAC');
-  const s = (k) => r2(rows.reduce((a, d) => a + signo(d.tipo) * n0(d[k]), 0));
-  const cuerpo = rows.length ? `<div class="tw"><table><thead><tr><th>Fecha</th><th>Proveedor</th><th>Documento</th><th>Control</th><th class="r">Exento</th><th class="r">Base</th><th class="r">IVA</th><th class="r">Total</th>${esp ? '<th class="r">IVA retenido</th><th>Comprobante</th>' : ''}<th>Pago</th><th></th></tr></thead><tbody>${rows.map((d) => { const sg = signo(d.tipo); const pg = (d.pago || 'PENDIENTE') === 'PAGADA';
-    return `<tr class="${sg < 0 ? 'neg' : ''}"><td>${fechaVE(d.fecha)}${otroMes(d)}${candado(e, d)}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${d.tipo === 'FAC' ? '' : d.tipo + ' '}<b>${esc(d.num)}</b>${d.afect ? `<div class="nota">afecta ${esc(d.afect)}</div>` : ''}</td><td>${esc(d.control)}</td>${tdn(sg * n0(d.exento))}${tdn(sg * n0(d.base))}${tdn(sg * n0(d.iva))}${tdn(sg * (n0(d.exento) + n0(d.base) + n0(d.iva)))}${esp ? `${tdn(sg * n0(d.retMonto))}<td>${esc(d.comp || '')}</td>` : ''}
-      <td>${d.tipo !== 'FAC' ? '' : pg ? `<span class="pill ok">PAGADA</span><div class="nota">${fechaVE(d.fechaPago)} ${esc(d.refPago || '')}</div>` : `<button class="btn sec ch" data-a="pagar" data-id="${d.id}">Marcar pago</button>`}</td><td class="r">${clip(d)} <button class="btn sec ch" data-a="editCompra" data-id="${d.id}">Editar</button></td></tr>`; }).join('')}
-    <tr class="tot"><td colspan="4">TOTAL · ${rows.length} documento(s)</td>${tdn(s('exento'))}${tdn(s('base'))}${tdn(s('iva'))}${tdn(s('exento') + s('base') + s('iva'))}${esp ? `${tdn(s('retMonto'))}<td></td>` : ''}<td></td><td></td></tr></tbody></table></div>`
-    : vacio(todas.length ? 'No hay facturas pendientes de pago' : 'Aún no hay compras en este mes', todas.length ? '' : 'Cargue la imagen de la factura, regístrela a mano o importe el libro de compras en Excel.');
-  return tituloVista('Compras', `${e.nombre} · ${nombreMes(ST.per)}${esp ? ' · se retiene IVA a los proveedores' : ''}`, `<button class="btn" data-a="nuevaCompra" data-tipo="FAC">+ Factura</button><button class="btn sec" data-a="nuevaCompra" data-tipo="NC">+ Nota de crédito</button><button class="btn sec" data-a="nuevaCompra" data-tipo="ND">+ Nota de débito</button><label class="btn sec" style="cursor:pointer">Importar libro (Excel)<input type="file" id="impCompras" accept=".xls,.xlsx,.csv" hidden></label>`)
-    + `<div class="tabs"><button class="${f === 'todas' ? 'on' : ''}" data-a="filtro" data-v="compras" data-f="todas">Todas (${todas.length})</button><button class="${f === 'pend' ? 'on' : ''}" data-a="filtro" data-v="compras" data-f="pend">Pendientes de pago (${todas.filter((d) => (d.pago || 'PENDIENTE') === 'PENDIENTE' && d.tipo === 'FAC').length})</button></div>` + cuerpo;
+  const esp = esEspecial(e, ST.per); const f = ST.filtro.compras || 'rel'; const mias = lista(S.compras).filter((d) => d.emp === e.id);
+  const rel = mias.filter((d) => d.per === 'PEND'), lib = mias.filter((d) => d.per === ST.per), sinPago = mias.filter((d) => (d.pago || 'PENDIENTE') === 'PENDIENTE' && d.tipo === 'FAC');
+  const rows = (f === 'rel' ? rel : f === 'libro' ? lib : f === 'pend' ? sinPago : mias).sort((a, b) => a.fecha.localeCompare(b.fecha) || String(a.num).localeCompare(String(b.num)));
+  const s = (k) => r2(rows.reduce((a, d) => a + signo(d.tipo) * n0(d[k]), 0)); const conRet = esp || rows.some((d) => n0(d.retMonto));
+  const cuerpo = rows.length ? `<div class="tw"><table><thead><tr>${f === 'rel' ? '<th class="c"><input type="checkbox" data-a="marcarRel" aria-label="Marcar todas"></th>' : ''}<th>Fecha</th><th>Proveedor</th><th>Documento</th><th>Control</th><th class="r">Exento</th><th class="r">Base</th><th class="r">IVA</th><th class="r">Total</th>${conRet ? '<th class="r">IVA retenido</th><th>Comprobante</th>' : ''}<th>Libro</th><th>Pago</th><th></th></tr></thead><tbody>${rows.map((d) => { const sg = signo(d.tipo); const pg = (d.pago || 'PENDIENTE') === 'PAGADA';
+    return `<tr class="${sg < 0 ? 'neg' : ''}">${f === 'rel' ? `<td class="c"><input type="checkbox" class="selRel" value="${d.id}" aria-label="Seleccionar factura ${esc(d.num)}"></td>` : ''}<td>${fechaVE(d.fecha)}${d.per !== 'PEND' ? otroMes(d) + candado(e, d) : ''}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${d.tipo === 'FAC' ? '' : d.tipo + ' '}<b>${esc(d.num)}</b>${d.afect ? `<div class="nota">afecta ${esc(d.afect)}</div>` : ''}</td><td>${esc(d.control)}</td>${tdn(sg * n0(d.exento))}${tdn(sg * n0(d.base))}${tdn(sg * n0(d.iva))}${tdn(sg * (n0(d.exento) + n0(d.base) + n0(d.iva)))}${conRet ? `${tdn(sg * n0(d.retMonto))}<td>${esc(d.comp || '')}${d.islrComp ? `<div class="nota">ISLR ${esc(d.islrComp)}</div>` : ''}</td>` : ''}
+      <td>${libroDe(e, d)}${d.per !== 'PEND' && d.per === ST.per ? ` <button class="btn sec ch" data-a="sacarLibro" data-id="${d.id}" title="Devolver a la relación">Sacar</button>` : ''}</td><td>${d.tipo !== 'FAC' ? '' : pg ? `<span class="pill ok">PAGADA</span><div class="nota">${fechaVE(d.fechaPago)} ${esc(d.refPago || '')}</div>` : `<button class="btn sec ch" data-a="pagar" data-id="${d.id}">Marcar pago</button>`}</td><td class="r">${clip(d)} <button class="btn sec ch" data-a="editCompra" data-id="${d.id}">Editar</button></td></tr>`; }).join('')}
+    <tr class="tot">${f === 'rel' ? '<td></td>' : ''}<td colspan="4">TOTAL · ${rows.length} documento(s)</td>${tdn(s('exento'))}${tdn(s('base'))}${tdn(s('iva'))}${tdn(s('exento') + s('base') + s('iva'))}${conRet ? `${tdn(s('retMonto'))}<td></td>` : ''}<td></td><td></td><td></td></tr></tbody></table></div>`
+    : vacio({ rel: 'No hay facturas en la relación', libro: 'El libro de compras de este mes está vacío', pend: 'No hay facturas pendientes de pago', todas: 'Aún no hay compras cargadas' }[f], f === 'libro' ? 'Vaya a "Relación de compras", marque las facturas que va a declarar y toque "Incluir en el libro".' : f === 'rel' ? 'Cargue aquí cada factura fiscal apenas llegue, se pague o no. Luego elige cuáles entran al libro de cada período.' : '');
+  return tituloVista('Compras', `${e.nombre} · relación de compras fiscales y libro de ${nombreMes(ST.per)}`, `<button class="btn" data-a="nuevaCompra" data-tipo="FAC">+ Factura</button><button class="btn sec" data-a="nuevaCompra" data-tipo="NC">+ Nota de crédito</button><button class="btn sec" data-a="nuevaCompra" data-tipo="ND">+ Nota de débito</button><label class="btn sec" style="cursor:pointer">Importar libro (Excel)<input type="file" id="impCompras" accept=".xls,.xlsx,.csv" hidden></label>`)
+    + `<div class="tabs">${[['rel', `Relación de compras · sin incluir (${rel.length})`], ['libro', `En el libro de ${nombreMes(ST.per)} (${lib.length})`], ['pend', `Pendientes de pago (${sinPago.length})`], ['todas', `Todas (${mias.length})`]].map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-a="filtro" data-v="compras" data-f="${k}">${esc(l)}</button>`).join('')}</div>`
+    + (f === 'rel' ? `<div class="aviso in" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:260px">Aquí están todas las facturas fiscales que han llegado y todavía no se declaran. Marque las que van al libro de <b>${esc(nombreMes(ST.per))}</b>. La retención se puede emitir antes o después de incluirlas.</span><button class="btn ama" data-a="incluirLibro">Incluir las marcadas en el libro de ${esc(nombreMes(ST.per))}</button></div>` : '') + cuerpo;
 };
 ACC.filtro = (d) => { ST.filtro[d.v] = d.f; pintar(); };
 
@@ -1081,7 +1108,7 @@ ACC.filtro = (d) => { ST.filtro[d.v] = d.f; pintar(); };
 function formRet(e, d, extra = {}) {
   const v = d ? { ...d } : { emp: e.id, fecha: hoyISO(), comp: '', rif: '', cliente: '', factura: '', fechaFact: '', ivaFact: 0, pct: 75, monto: 0, ...extra.campos };
   if (!v.per) { v.per = d || extra.campos ? v.fecha.slice(0, 7) : ST.per; v.q = qDeFecha(v.fecha); } if (extra.sop) v.sop = extra.sop;
-  abrirForm({ titulo: d ? 'Retención ' + (d.comp || '') : 'Retención de IVA que nos hizo un cliente', v, img: extra.img || null, aviso: extra.aviso || '',
+  abrirForm({ titulo: d ? 'Retención ' + (d.comp || '') : 'Retención de IVA que nos hizo un cliente', v, img: extra.img || null, aviso: extra.aviso || '', borr: d ? null : { k: 'R', emp: e.id, nombre: 'una retención' },
     campos: [{ k: 'fecha', l: 'Fecha del comprobante', t: 'date', a: 'a3', req: true }, { k: 'comp', l: 'Nº de comprobante', a: 'a3', req: true }, { k: 'rif', l: 'RIF del cliente (agente)', a: 'a3', req: true }, { k: 'cliente', l: 'Nombre del cliente', a: 'a3', req: true },
       { k: 'factura', l: 'Nº de factura retenida', a: 'a3', req: true }, { k: 'fechaFact', l: 'Fecha de la factura', t: 'date', a: 'a3' }, { k: 'ivaFact', l: 'IVA de la factura', t: 'num', a: 'a2' }, { k: 'pct', l: '% retenido', t: 'sel', a: 'a2', o: [[75, '75 %'], [100, '100 %']] }, { k: 'monto', l: 'IVA retenido', t: 'num', a: 'a2', req: true },
       ...camposDeclara(e, v), htmlSoporte(v)],
@@ -1109,8 +1136,8 @@ VISTAS.retenciones = (e) => {
     const rows = lista(S.ret).filter((d) => d.emp === e.id && d.per === ST.per).sort((a, b) => a.fecha.localeCompare(b.fecha));
     cuerpo = `<div class="aviso in">Son las retenciones que los clientes especiales le hacen a esta empresa. Se descuentan del IVA a pagar en el período en que se recibe el comprobante.</div>` + (rows.length ? `<div class="tw"><table><thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th>Factura</th><th class="r">IVA factura</th><th class="c">%</th><th class="r">IVA retenido</th><th></th></tr></thead><tbody>${rows.map((d) => `<tr><td>${fechaVE(d.fecha)}${candado(e, d)}</td><td><b>${esc(d.comp)}</b></td><td>${esc(d.cliente)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.factura)}</td>${tdn(d.ivaFact)}<td class="c">${esc(d.pct)}</td>${tdn(d.monto)}<td class="r">${clip(d)} <button class="btn sec ch" data-a="editRet" data-id="${d.id}">Editar</button></td></tr>`).join('')}<tr class="tot"><td colspan="6">TOTAL RETENIDO EN EL MES</td>${tdn(suma(rows, 'monto'))}<td></td></tr></tbody></table></div>` : vacio('No hay retenciones de clientes en este mes', 'Cuando un cliente especial le entregue un comprobante de retención, cárguelo aquí.'));
   } else {
-    cuerpo = `<div class="aviso in">Son las retenciones que esta empresa le hace a sus proveedores. Salen de las compras y deben enterarse al SENIAT por quincena.</div>` + periodosActuales().map((P) => { const rows = lista(S.compras).filter((d) => enPeriodo(d, e, P) && n0(d.retMonto)).sort((a, b) => String(a.comp).localeCompare(String(b.comp))); const tot = r2(rows.reduce((a, d) => a + signo(d.tipo) * n0(d.retMonto), 0));
-      return `<div class="card"><h3>${esc(P.nombre)} <small>${rows.length} retención(es) · Bs ${bs(tot)}</small></h3><p style="margin:0 0 10px">${estadoPago(e, P, 'retEnterada', 'Enteramiento de retenciones de IVA', tot)}</p>${rows.length ? `<p style="margin:0 0 10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec ch" data-a="retExcel" data-pk="${P.pk}">Descargar relación en Excel (archivo aparte)</button><button class="btn sec ch" data-a="retTxt" data-pk="${P.pk}">Descargar TXT para el portal SENIAT</button></p>` : ''}${rows.length ? `<div class="tw"><table><thead><tr><th>Comprobante</th><th>Fecha ret.</th><th>Proveedor</th><th>Factura</th><th class="r">Base</th><th class="r">IVA</th><th class="c">%</th><th class="r">Retenido</th><th></th></tr></thead><tbody>${rows.map((d) => `<tr><td>${d.comp ? `<b>${esc(d.comp)}</b>` : '<span class="pill er">SIN COMPROBANTE</span>'}</td><td>${fechaVE(d.fechaRet || d.fecha)}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.num)}</td>${tdn(d.base)}${tdn(d.iva)}<td class="c">${esc(d.retPct ?? '')}</td>${tdn(d.retMonto)}<td class="r">${d.comp ? `<button class="btn ch" data-a="imprimirComp" data-comp="${esc(d.comp)}">Imprimir</button> ` : ''}<button class="btn sec ch" data-a="editCompra" data-id="${d.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>` : (esEspecial(e, ST.per) ? '<p class="mini">Sin retenciones en este período.</p>' : '<p class="mini">Esta empresa es ordinaria en este mes: no retiene IVA a proveedores.</p>')}</div>`; }).join('');
+    cuerpo = `<div class="aviso in">Son las retenciones que esta empresa le hace a sus proveedores. Salen de las compras y deben enterarse al SENIAT por quincena.</div>` + periodosActuales().map((P) => { const rows = retDePeriodo(S, e, P).sort((a, b) => String(a.comp).localeCompare(String(b.comp))); const tot = r2(rows.reduce((a, d) => a + signo(d.tipo) * n0(d.retMonto), 0));
+      return `<div class="card"><h3>${esc(P.nombre)} <small>${rows.length} retención(es) · Bs ${bs(tot)}</small></h3><p style="margin:0 0 10px">${estadoPago(e, P, 'retEnterada', 'Enteramiento de retenciones de IVA', tot)}</p>${rows.length ? `<p style="margin:0 0 10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec ch" data-a="retExcel" data-pk="${P.pk}">Descargar relación en Excel (archivo aparte)</button><button class="btn sec ch" data-a="retTxt" data-pk="${P.pk}">Descargar TXT para el portal SENIAT</button></p>` : ''}${rows.length ? `<div class="tw"><table><thead><tr><th>Comprobante</th><th>Fecha ret.</th><th>Proveedor</th><th>Factura</th><th class="r">Base</th><th class="r">IVA</th><th class="c">%</th><th class="r">Retenido</th><th></th></tr></thead><tbody>${rows.map((d) => `<tr><td>${d.comp ? `<b>${esc(d.comp)}</b>` : '<span class="pill er">SIN COMPROBANTE</span>'}</td><td>${fechaVE(d.fechaRet || d.fecha)}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.num)} ${d.per === 'PEND' ? '<span class="pill pv">AÚN NO EN LIBRO</span>' : ''}</td>${tdn(d.base)}${tdn(d.iva)}<td class="c">${esc(d.retPct ?? '')}</td>${tdn(d.retMonto)}<td class="r">${d.comp ? `<button class="btn ch" data-a="imprimirComp" data-comp="${esc(d.comp)}">Imprimir</button> ` : ''}<button class="btn sec ch" data-a="editCompra" data-id="${d.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>` : (esEspecial(e, ST.per) ? '<p class="mini">Sin retenciones en este período.</p>' : '<p class="mini">Esta empresa es ordinaria en este mes: no retiene IVA a proveedores.</p>')}</div>`; }).join('');
   }
   if (t === 'islr') { const R = lista(S.compras).filter((d) => d.emp === e.id && d.per === ST.per && d.islrComp).sort((a, b) => String(a.islrComp).localeCompare(String(b.islrComp)));
     cuerpo = `<div class="aviso in">Retenciones de impuesto sobre la renta a proveedores de servicios (Decreto 1.808). Se declaran aparte del IVA, en el portal, según el calendario. El pago al proveedor se rebaja por el monto retenido.</div>` + (R.length ? `<div class="tw"><table><thead><tr><th>Comprobante</th><th>Fecha</th><th>Beneficiario</th><th>Factura</th><th>Concepto</th><th class="r">Base</th><th class="c">%</th><th class="r">ISLR retenido</th><th></th></tr></thead><tbody>${R.map((d) => `<tr><td><b>${esc(d.islrComp)}</b></td><td>${fechaVE(d.islrFecha)}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${esc(d.num)}</td><td>${esc(d.islrConcepto)} · ${esc(d.islrCodigo)}</td>${tdn(d.islrBase)}<td class="c">${bs(d.islrPct)}</td>${tdn(d.islrMonto)}<td class="r"><button class="btn ch" data-a="imprimirISLR" data-comp="${esc(d.islrComp)}">Imprimir</button> <button class="btn rojo ch" data-a="anularISLR" data-comp="${esc(d.islrComp)}">Anular</button></td></tr>`).join('')}<tr class="tot"><td colspan="7">TOTAL ISLR RETENIDO EN EL MES</td>${tdn(suma(R, 'islrMonto'))}<td></td></tr></tbody></table></div>` : vacio('No hay retenciones de ISLR en este mes', 'Use "Emitir comprobante de ISLR" y elija la factura de servicio ya cargada en Compras.')); }
@@ -1123,8 +1150,8 @@ const dirProv = (rk) => { const x = lista(S.compras).filter((d) => rifKey(d.rif)
 const imgEmp = async (e, k) => { const x = await Store.soporte(k + '_' + e.id); return x && x.img ? x.img : ''; };
 const abrirImpresion = (html) => { const w = window.open('', '_blank'); if (!w) return toast('El navegador bloqueó la ventana. Permita las ventanas emergentes para este sitio e intente de nuevo.', 6000); w.document.write(html); w.document.close(); };
 const firmaHtml = (sello, firma) => `<div style="position:relative;height:95px">${sello ? `<img src="${sello}" style="position:absolute;left:50%;bottom:4px;transform:translateX(-70%);max-height:78px;max-width:210px">` : ''}${firma ? `<img src="${firma}" style="position:absolute;left:50%;bottom:0;transform:translateX(-10%);max-height:90px;max-width:200px">` : ''}</div>`;
-ACC.emitirComp = () => { const e = emp(); const cand = lista(S.compras).filter((d) => d.emp === e.id && d.per === ST.per && n0(d.iva) > 0 && !d.comp);
-  if (!cand.length) return toast('No hay facturas de compra con IVA pendientes de comprobante en este mes. Cargue primero la factura en Compras.', 6000);
+ACC.emitirComp = () => { const e = emp(); const cand = lista(S.compras).filter((d) => d.emp === e.id && (d.per === ST.per || d.per === 'PEND') && n0(d.iva) > 0 && !d.comp);
+  if (!cand.length) return toast('No hay facturas de compra con IVA pendientes de comprobante (ni en la relación ni en el libro de este mes). Cargue primero la factura en Compras.', 6000);
   const provs = [...new Map(cand.map((d) => [rifKey(d.rif), d])).values()];
   const pinta = (rk) => cand.filter((d) => rifKey(d.rif) === rk).map((d) => `<label style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #e9ece9"><input type="checkbox" class="selFac" value="${d.id}" checked> <span style="flex:1">${d.tipo === 'FAC' ? 'Factura' : d.tipo} <b>${esc(d.num)}</b> del ${fechaVE(d.fecha)} · control ${esc(d.control || 'N/A')}</span><span>IVA Bs ${bs(d.iva)}</span></label>`).join('');
   abrirForm({ titulo: 'Emitir comprobante de retención de IVA', guardar: 'Emitir comprobante', v: { prov: rifKey(provs[0].rif), comp: proximoComprobante(e, ST.per), fechaRet: hoyISO().slice(0, 7) === ST.per ? hoyISO() : finMes(ST.per), pct: 75, provDir: dirProv(rifKey(provs[0].rif)) },
@@ -1152,7 +1179,7 @@ ACC.imprimirComp = async (d) => { const e = emp(); const F = lista(S.compras).fi
 
 /* ───────── Retención de ISLR ───────── */
 function proximoISLR(e, per) { const pre = per.replace('-', ''); const u = lista(S.compras).filter((d) => d.emp === e.id && String(d.islrComp || '').startsWith(pre)).map((d) => +String(d.islrComp).slice(6)).filter(Number.isFinite); return pre + String((u.length ? Math.max(...u) : 0) + 1).padStart(8, '0'); }
-ACC.emitirISLR = () => { const e = emp(); const cand = lista(S.compras).filter((d) => d.emp === e.id && d.per === ST.per && d.tipo === 'FAC' && !d.islrComp);
+ACC.emitirISLR = () => { const e = emp(); const cand = lista(S.compras).filter((d) => d.emp === e.id && (d.per === ST.per || d.per === 'PEND') && d.tipo === 'FAC' && !d.islrComp);
   if (!cand.length) return toast('No hay facturas de compra de este mes sin retención de ISLR. Cargue primero la factura en Compras.', 6000);
   const provs = [...new Map(cand.map((d) => [rifKey(d.rif), d])).values()];
   const pinta = (rk) => cand.filter((d) => rifKey(d.rif) === rk).map((d) => `<label style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #e9ece9"><input type="checkbox" class="selFac" value="${d.id}"> <span style="flex:1">Factura <b>${esc(d.num)}</b> del ${fechaVE(d.fecha)} · control ${esc(d.control || 'N/A')}</span><span>Base Bs ${bs(n0(d.base) + n0(d.exento))}</span></label>`).join('');
@@ -1206,7 +1233,7 @@ function filasAutoliq(r) {
 function filasOtras(r) { return [['s', '', 'OTRAS OBLIGACIONES DEL PERÍODO (se declaran aparte)', '', '', '', ''], ['', '', 'IVA retenido a proveedores, por enterar', '', null, '', r.retPracticadas], ['', '', 'IGTF percibido en ventas', '', null, '', r.igtf]]; }
 const filasResumen = (r) => [...filasDebitos(r), ...filasCreditos(r), ...filasAutoliq(r), ...filasOtras(r)];
 const tablaDecl = (F) => `<div class="tw" style="max-width:900px"><table class="res"><tbody>${F.map(([t, it, l, ca, a, cb, b]) => (t === 's' ? `<tr class="s"><td class="c">${it === '' ? 'ÍTEM' : ''}</td><td>${esc(l)}</td><td></td><td class="r">${esc(a)}</td><td></td><td class="r">${esc(b)}</td></tr>` : `<tr class="${t === 'g' ? 'g' : t === 't' ? 'tot' : ''}"><td class="c">${esc(it)}</td><td>${esc(l)}</td><td class="c cas">${esc(ca)}</td><td class="r">${a === null ? '' : bs(a)}</td><td class="c cas">${esc(cb)}</td><td class="r">${b === null ? '' : bs(b)}</td></tr>`)).join('')}</tbody></table></div>`;
-const htmlResumen = (r) => tablaDecl(filasResumen(r)) + `<p class="mini">Los números de ítem y de casilla son los de la planilla de declaración de IVA. ${r.apertura.origen === 'cierre' ? 'El excedente y las retenciones anteriores vienen del cierre del período pasado.' : r.apertura.origen === 'inicial' ? 'El excedente y las retenciones anteriores son los saldos iniciales cargados en Configuración.' : 'El período anterior aún no está cerrado: el excedente anterior es un estimado con lo cargado.'}</p>`;
+const htmlResumen = (r) => tablaDecl(filasResumen(r)) + `<p class="mini">Los números de ítem y de casilla son los de la planilla de declaración de IVA. ${r.apertura.origen === 'cierre' ? 'El excedente y las retenciones anteriores vienen del cierre del período pasado.' : r.apertura.origen === 'inicial' ? 'El excedente y las retenciones anteriores son los saldos iniciales cargados en Configuración.' : r.apertura.origen === 'manual' ? 'El excedente y las retenciones anteriores fueron escritos a mano para este período.' : 'El período anterior aún no está cerrado: el excedente anterior es un estimado con lo cargado.'}${r.manual ? ' <b>El resultado del cierre fue ajustado a mano.</b>' : ''} <button class="btn sec ch noimp" data-a="ajusteSaldos" data-pk="${r.P.pk}">Editar saldos anteriores</button></p>`;
 const COLV = [['op', 'Nº', 't'], ['fecha', 'Fecha', 'd'], ['rif', 'RIF', 't'], ['nombre', 'Nombre o razón social', 't'], ['nz', 'Nº Reporte Z', 't'], ['maq', 'Máquina fiscal', 't'], ['desde', 'Factura desde', 't'], ['hasta', 'Factura hasta', 't'], ['num', 'Nº factura', 't'], ['control', 'Nº control', 't'], ['nd', 'Nota débito', 't'], ['nc', 'Nota crédito', 't'], ['afect', 'Fact. afectada', 't'], ['trans', 'Tipo trans.', 't'], ['total', 'Total ventas con IVA', 'n'], ['exento', 'Ventas exentas', 'n'], ['baseC', 'Base contribuyentes', 'n'], ['ivaC', 'IVA contribuyentes', 'n'], ['baseN', 'Base no contribuyentes', 'n'], ['ivaN', 'IVA no contribuyentes', 'n'], ['ret', 'IVA retenido', 'n'], ['comp', 'Comprobante', 't'], ['igtf', 'IGTF', 'n']];
 const COLC = [['op', 'Nº', 't'], ['fecha', 'Fecha', 'd'], ['rif', 'RIF', 't'], ['nombre', 'Nombre o razón social', 't'], ['comp', 'Nº comprobante', 't'], ['fechaRet', 'Fecha retención', 'd'], ['num', 'Nº documento', 't'], ['control', 'Nº control', 't'], ['nd', 'Nota débito', 't'], ['nc', 'Nota crédito', 't'], ['afect', 'Fact. afectada', 't'], ['trans', 'Tipo trans.', 't'], ['total', 'Total compras con IVA', 'n'], ['exento', 'Sin derecho a crédito', 'n'], ['base', 'Base imponible', 'n'], ['alic', '% alícuota', 't'], ['iva', 'Impuesto IVA', 'n'], ['ret', 'IVA retenido', 'n']];
 function tablaLibro(cols, L) {
@@ -1281,7 +1308,7 @@ ACC.excel = async () => {
 };
 
 /* ───────── Retenciones de compras: archivo aparte (Excel y TXT del portal) ───────── */
-const retCompras = (e, P) => lista(S.compras).filter((d) => enPeriodo(d, e, P) && n0(d.retMonto)).sort((a, b) => String(a.comp).localeCompare(String(b.comp)) || a.fecha.localeCompare(b.fecha));
+const retCompras = (e, P) => retDePeriodo(S, e, P).sort((a, b) => String(a.comp).localeCompare(String(b.comp)) || a.fecha.localeCompare(b.fecha));
 ACC.retExcel = async (d) => { const e = emp(); const P = periodosActuales().find((x) => x.pk === d.pk); const R = retCompras(e, P); if (!R.length) return toast('No hay retenciones en este período.');
   try { await cargarScript(CDN.excel); } catch (x) { return toast(x.message, 6000); }
   const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('RETENCIONES IVA', { properties: { tabColor: { argb: 'FF006300' } }, pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }, views: [{ state: 'frozen', ySplit: 6, showGridLines: false }] });
@@ -1299,10 +1326,20 @@ ACC.retTxt = async (d) => { const e = emp(); const P = periodosActuales().find((
   await descargar(new Blob([lineas.join('\r\n') + '\r\n'], { type: 'text/plain' }), `RETENCIONES_${rifKey(e.rif)}_${P.pk}.txt`); toast('Archivo TXT descargado. Revíselo con la contadora antes de subirlo al portal.', 6000); };
 
 /* ───────── CIERRE Y ANÁLISIS ───────── */
+ACC.ajusteSaldos = (d) => { const e = emp(); const P = periodosActuales().find((x) => x.pk === d.pk); if (!P) return; const dp = docPeriodo(e, P); const r = resumenIVA(S, e, P); if (dp.cerrado && !esAdmin()) return toast('El período está cerrado.');
+  abrirForm({ titulo: 'Saldos que vienen del período anterior · ' + P.nombre, v: { excAnt: r.excAnt, retAnt: r.retAnt }, guardar: 'Usar estos montos',
+    aviso: `<div class="aviso in">El sistema los calcula solo (${r.apertura.origen === 'manual' ? 'ahora están escritos a mano' : 'ahora son los calculados'}). Si la declaración del contador tiene otra cifra, aunque sea por céntimos, escríbala aquí y el resumen se recalcula con ella.</div>`,
+    campos: [{ k: 'excAnt', l: 'Excedente de crédito fiscal del período anterior (casilla 20)', t: 'num', a: 'a6' }, { k: 'retAnt', l: 'Retenciones acumuladas por descontar (casilla 54)', t: 'num', a: 'a6' }],
+    alGuardar: async (v) => { await Store.put('periodos', { ...dp, ajuste: { excAnt: v.excAnt, retAnt: v.retAnt } }, true); toast('Saldos anteriores ajustados.'); },
+    eliminar: dp.ajuste ? async () => { cerrarModal(); const c = { ...dp }; delete c.ajuste; await Store.put('periodos', c); toast('Se volvió al cálculo automático.'); } : null });
+  if (dp.ajuste) { const b = $('#fdel'); if (b) b.textContent = 'Volver al cálculo automático'; } };
 ACC.cerrarPer = (d) => { const e = emp(); const P = periodosActuales().find((x) => x.pk === d.pk); const r = resumenIVA(S, e, P); const al = alertas(S, e, ST.per).filter((a) => a.sev === 'alta').length;
-  confirmar('Cerrar ' + P.nombre, `${al ? `<b>Atención:</b> quedan ${al} alerta(s) importantes sin resolver.<br><br>` : ''}Al cerrar se fija el resultado: IVA a pagar <b>Bs ${bs(r.pagar)}</b>, excedente que pasa al siguiente <b>Bs ${bs(r.excSig)}</b> y retenciones por descontar <b>Bs ${bs(r.retSig)}</b>. Los registros quedan bloqueados para los operadores.`, 'Cerrar período', async () => {
-    await Store.put('periodos', { ...docPeriodo(e, P), cerrado: true, fechaCierre: hoyISO(), cerradoPor: ST.nombre, excSig: r.excSig, retSig: r.retSig, pagar: r.pagar, debito: r.debito, credito: r.credito, excAnt: r.excAnt, retAplic: r.retAplic, ventasBase: r.ventas.base, comprasBase: r.compras.base, retPracticadas: r.retPracticadas, igtf: r.igtf, analisis: analisisEscrito(S, e, ST.per) });
-    toast('Período cerrado. El excedente pasa al siguiente.'); }, false); };
+  abrirForm({ titulo: 'Cerrar ' + P.nombre, guardar: 'Cerrar período', v: { pagar: r.pagar, excSig: r.excSig, retSig: r.retSig },
+    aviso: `${al ? `<div class="aviso pv"><b>Atención:</b> quedan ${al} alerta(s) importantes sin resolver.</div>` : ''}<div class="aviso in">Estos son los montos calculados. Si la declaración presentada tiene otra cifra, corríjala aquí: lo que quede escrito es lo que pasa al período siguiente. Al cerrar, los registros quedan bloqueados para los operadores.</div>`,
+    campos: [{ k: 'pagar', l: 'IVA a pagar (casilla 90)', t: 'num', a: 'a4' }, { k: 'excSig', l: 'Excedente para el período siguiente (casilla 60)', t: 'num', a: 'a4' }, { k: 'retSig', l: 'Retenciones no aplicadas (casilla 67)', t: 'num', a: 'a4' }],
+    alGuardar: async (v) => { const manual = Math.abs(v.pagar - r.pagar) > 0.004 || Math.abs(v.excSig - r.excSig) > 0.004 || Math.abs(v.retSig - r.retSig) > 0.004;
+      await Store.put('periodos', { ...docPeriodo(e, P), cerrado: true, manual, fechaCierre: hoyISO(), cerradoPor: ST.nombre, excSig: v.excSig, retSig: v.retSig, pagar: v.pagar, calculado: { pagar: r.pagar, excSig: r.excSig, retSig: r.retSig }, debito: r.debito, credito: r.credito, excAnt: r.excAnt, retAplic: r.retAplic, ventasBase: r.ventas.base, comprasBase: r.compras.base, retPracticadas: r.retPracticadas, igtf: r.igtf, analisis: analisisEscrito(S, e, ST.per) }, true);
+      toast('Período cerrado. El excedente pasa al siguiente.'); } }); };
 ACC.reabrir = (d) => { const e = emp(); const P = periodosActuales().find((x) => x.pk === d.pk); confirmar('Reabrir ' + P.nombre, 'Se podrán modificar los registros otra vez y los saldos del período siguiente volverán a ser estimados.', 'Reabrir', async () => { await Store.put('periodos', { ...docPeriodo(e, P), cerrado: false }); }, false); };
 ACC.sigMes = () => { ST.per = addMes(ST.per, 1); ST.vista = 'inicio'; pintar(); };
 ACC.copiarAnalisis = async () => { try { await navigator.clipboard.writeText(analisisEscrito(S, emp(), ST.per).join('\n\n')); toast('Análisis copiado.'); } catch { toast('No se pudo copiar; selecciónelo con el ratón.'); } };
@@ -1346,12 +1383,18 @@ ACC.declarar = (d) => { const e = emp(); const P = periodosDe(e, d.per).find((x)
     eliminar: dp.declarado ? async () => { cerrarModal(); const c = { ...dp }; delete c.declarado; await Store.put('periodos', c); } : null }); };
 document.addEventListener('change', async (ev) => { const k = ev.target.dataset && ev.target.dataset.cal; if (!k) return; if (!esAdmin()) return toast('Solo el administrador puede cargar el calendario.'); const anio = ev.target.dataset.anio; const doc = { ...(S.config.get('cal_' + anio) || { id: 'cal_' + anio, fechas: {} }) }; doc.fechas = { ...(doc.fechas || {}) }; if (ev.target.value) doc.fechas[k] = ev.target.value; else delete doc.fechas[k]; await Store.put('config', doc, true); toast('Fecha guardada.'); });
 ACC.anioCal = (d) => { ST.tab.anioCal = d.y; pintar(); };
+ACC.pegarCal = async (d) => { const e = emp(); const anio = d.y; const Ps = Array.from({ length: 12 }, (_, i) => `${anio}-${p2(i + 1)}`).flatMap((m) => periodosDe(e, m)); const toks = ($('#calPegar').value.match(/\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?/g) || []);
+  if (toks.length !== Ps.length) return toast(`Se esperaban ${Ps.length} fechas y se encontraron ${toks.length}. Revise la lista.`, 6000);
+  const doc = { ...(S.config.get('cal_' + anio) || { id: 'cal_' + anio }) }; doc.fechas = { ...(doc.fechas || {}) }; const dig = digitoRif(e);
+  for (const [i, P] of Ps.entries()) { const [dd, mm, yy] = toks[i].split(/[\/\-.]/); let y = yy ? (+yy < 100 ? 2000 + +yy : +yy) : +P.per.slice(0, 4); if (!yy && +mm < +P.per.slice(5, 7)) y += 1; const iso = `${y}-${p2(mm)}-${p2(dd)}`; if (!validISO(iso) || iso < P.hasta) return toast(`La fecha ${toks[i]} no es válida para ${P.nombre} (debe ser posterior al cierre del período).`, 7000); doc.fechas[dig + '_' + (P.q ? 'E' : 'O') + '_' + P.pk] = iso; }
+  await Store.put('config', doc); toast('Calendario cargado para el RIF terminado en ' + dig + '.'); };
 VISTAS.calendario = (e) => {
-  const anio = ST.tab.anioCal || ST.per.slice(0, 4); const dig = digitoRif(e); const cal = (S.config.get('cal_' + anio) || {}).fechas || {}; const hoy = hoyISO();
+  const anioHoy = +hoyISO().slice(0, 4); const anio = ST.tab.anioCal || String(hoyISO().slice(5, 7) === '12' ? anioHoy + 1 : anioHoy); const dig = digitoRif(e); const cal = (S.config.get('cal_' + anio) || {}).fechas || {}; const hoy = hoyISO();
   const filas = Array.from({ length: 12 }, (_, i) => `${anio}-${p2(i + 1)}`).flatMap((m) => periodosDe(e, m)).map((P) => { const k = dig + '_' + (P.q ? 'E' : 'O') + '_' + P.pk; const L = fechaLimite(S, e, P); const r = resumenIVA(S, e, P);
     return `<tr><td><b>${esc(P.nombre)}</b></td><td>${P.q ? 'IVA, retenciones de IVA e IGTF' : 'IVA'}</td><td><input type="date" data-cal="${k}" data-anio="${anio}" value="${esc(cal[k] || '')}" aria-label="Fecha límite de ${esc(P.nombre)}" ${esAdmin() ? '' : 'disabled'} style="border:1px solid #c5cbc5;border-radius:7px;padding:6px">${!cal[k] && L.origen === 'defecto' ? `<div class="nota">por defecto: ${fechaVE(L.fecha)}</div>` : ''}</td>${tdn(r.pagar)}<td>${P.desde > hoy ? '<span class="pill ord">FUTURO</span>' : estadoDecl(e, P)}</td></tr>`; }).join('');
-  return tituloVista('Calendario SENIAT', `${e.nombre} · RIF terminado en ${dig} · año ${anio}`, [-1, 0, 1].map((n) => { const a = String(+ST.per.slice(0, 4) + n); return `<button class="btn ${a === anio ? '' : 'sec'}" data-a="anioCal" data-y="${a}">${a}</button>`; }).join(''))
+  return tituloVista('Calendario SENIAT', `${e.nombre} · RIF terminado en ${dig} · año ${anio}`, [0, 1, 2].map((n) => { const a = String(anioHoy + n); return `<button class="btn ${a === anio ? '' : 'sec'}" data-a="anioCal" data-y="${a}">${a}</button>`; }).join(''))
     + `<div class="aviso in">Copie aquí las fechas del calendario oficial del SENIAT para el RIF terminado en <b>${dig}</b>. ${esEspecial(e, ST.per) ? 'Como contribuyente especial tiene dos fechas por mes (una por quincena).' : 'Como contribuyente ordinario declara el IVA una vez al mes; si no carga fecha, el sistema usa el día 15 del mes siguiente.'} Las fechas quedan guardadas para todas las empresas con el mismo dígito y condición. El sistema avisa 10 días antes y marca en rojo las vencidas.</div>
+    ${esAdmin() ? `<div class="card"><h3>Cargar todas las fechas de una vez</h3><p class="mini" style="margin:0 0 8px">Escriba o pegue las ${periodosDe(e, anio + '-01').length * 12} fechas del año ${anio} en orden (enero primero), separadas por espacios o comas, en formato día/mes. Ejemplo: 20/01 03/02 18/02 …</p><div style="display:flex;gap:8px;flex-wrap:wrap"><textarea id="calPegar" rows="2" style="flex:1;min-width:280px;border:1px solid #c5cbc5;border-radius:7px;padding:8px" aria-label="Fechas del calendario"></textarea><button class="btn" data-a="pegarCal" data-y="${anio}">Cargar fechas</button></div></div>` : ''}
     <div class="tw"><table><thead><tr><th>Período</th><th>Qué se declara</th><th>Fecha límite (calendario SENIAT)</th><th class="r">IVA estimado</th><th>Estado</th></tr></thead><tbody>${filas}</tbody></table></div>`;
 };
 
@@ -1439,7 +1482,7 @@ function miniatura(cs) { cs = Array.isArray(cs) ? cs : [cs]; const w = Math.min(
 async function lienzosDe(file) {
   if (/pdf$/i.test(file.type) || /\.pdf$/i.test(file.name)) {
     await cargarScript(CDN.pdf); pdfjsLib.GlobalWorkerOptions.workerSrc = CDN.pdfw; const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; const out = { lienzos: [], texto: '', paginas: pdf.numPages };
-    for (let i = 1; i <= Math.min(pdf.numPages, 6); i++) { const pg = await pdf.getPage(i); const tc = await pg.getTextContent(); let y = null; for (const it of tc.items) { if (y !== null && Math.abs(it.transform[5] - y) > 3) out.texto += '\n'; else if (y !== null) out.texto += ' '; out.texto += it.str; y = it.transform[5]; } out.texto += '\n';
+    for (let i = 1; i <= Math.min(pdf.numPages, 10); i++) { const pg = await pdf.getPage(i); const tc = await pg.getTextContent(); let y = null; for (const it of tc.items) { if (y !== null && Math.abs(it.transform[5] - y) > 3) out.texto += '\n'; else if (y !== null) out.texto += ' '; out.texto += it.str; y = it.transform[5]; } out.texto += '\n';
       const v1 = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: Math.min(3.8, 3400 / Math.max(v1.width, v1.height)) }); const c = lienzo(vp.width, vp.height); await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; out.lienzos.push(prepararTicket(c)); }
     return out;
   }
@@ -1455,6 +1498,7 @@ async function ocr(lienzos, avance, psms = ['6', '4']) {
   if (!OCR.w) OCR.w = await Tesseract.createWorker('spa', 1, { logger: (m) => { if (m.status === 'recognizing text') OCR.av && OCR.av(m.progress); else if (/load/.test(m.status)) OCR.av0 && OCR.av0(); } });
   OCR.av0 = () => avance('Preparando el lector (solo la primera vez tarda un poco)…'); const textos = [];
   for (const psm of psms) { const partes = []; await OCR.w.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1' }); pag = 0;
+    if (psm === psms[0]) OCR.paginas = partes;
     for (const c of lienzos) { pag++; pasada++; OCR.av = (p) => avance(`Leyendo${lienzos.length > 1 ? ' la página ' + pag + ' de ' + lienzos.length : ' el documento'}… ${Math.round(((pasada - 1) + p) / totalPas * 100)} %`); partes.push((await OCR.w.recognize(c)).data.text); }
     textos.push(partes.join('\n')); }
   return textos;
@@ -1473,6 +1517,10 @@ function abrirTipo(tipo) {
       else if (!ok && uf !== null) { const t = String(uf).padStart(L, '0'); const cand = new Set(); for (let i = 0; i < t.length; i++) for (let k = 0; k < 10; k++) { const v = +(t.slice(0, i) + k + t.slice(i + 1)); if (v >= d0 && v <= d0 + 1500) cand.add(v); }
         if (cand.size === 1) { cz.hasta = String([...cand][0]).padStart(L, '0'); ex.aviso += `<div class="aviso pv">La factura final se leyó como ${esc(t)}; por el correlativo se corrigió a ${esc(cz.hasta)}. Confírmela con el ticket.</div>`; } else { ex.aviso += `<div class="aviso pv">La factura final leída (${esc(t)}) no concuerda con el correlativo: escríbala viendo el ticket.</div>`; delete cz.hasta; } }
       else if (ok) cz.hasta = String(uf).padStart(L, '0'); }
+    if ((LEC.ncs || []).length) { const N = LEC.ncs; const sb = r2(N.reduce((a, x) => a + n0(x.base), 0)), si = r2(N.reduce((a, x) => a + n0(x.iva), 0)); cz.ncNum = N.map((x) => x.num).join(', '); cz.ncSoporte = true;
+      if (!n0(cz.ncBase)) { cz.ncBase = sb; cz.ncIva = si; }
+      ex.aviso += `<div class="aviso ${Math.abs(n0(cz.ncBase) - sb) <= 0.05 ? 'ok' : 'pv'}">El archivo trae ${N.length} nota(s) de crédito (Nº ${esc(cz.ncNum)}) por Bs ${bs(sb + si)}: quedan adjuntas como soporte de este Z.${Math.abs(n0(cz.ncBase) - sb) > 0.05 ? ` El Z declara notas de crédito por Bs ${bs(n0(cz.ncBase) + n0(cz.ncIva))}: revise si falta alguna en el archivo o si se leyó mal un monto.` : ''}</div>`; }
+    else if (n0(cz.ncBase) > 0) ex.aviso += '<div class="aviso pv">Este Z trae notas de crédito y en el archivo no se encontró ninguna: súbalas aparte o en el mismo PDF para que queden como soporte.</div>';
     if (!cz.fecha) ex.aviso += '<div class="aviso pv">No se pudo leer la fecha: se propone el día siguiente al último Z. Verifíquela.</div>';
     return formZ(e, null, { ...ex, maq: c.maq || (px && px.maq), campos: cz }); }
   if (tipo.startsWith('COMPRA')) return formCompra(e, tipo.slice(7), null, { ...ex, campos: limpio(r.clase === 'COMPRA' ? { ...c, tipo: tipo.slice(7) } : {}) });
@@ -1489,12 +1537,14 @@ async function procesarArchivo(file) {
     let textos = [texto]; const dentroDeClaude = !!(window.claude && window.claude.use); const sinTexto = texto.replace(/\s/g, '').length < 80;
     const maqs = [...new Set(empresas().flatMap((x) => maquinasDe(x)))]; const leer = (t) => leerDocumento(t, empresas(), maqs, file.name);
     if (dentroDeClaude && sinTexto) { textos = ['']; LEC.error = 'En esta versión de prueba la lectura automática está apagada. Elija el tipo de documento y llene los datos viendo la imagen. En la página web la lectura es automática.'; }
-    else if (sinTexto) { try { textos = await espera((async () => { const t = await ocr(lienzos, avance, ['6', '4']); if (lienzos.some((c) => c.height > 3500)) { avance('Ticket largo: segunda lectura por tramos…'); t.push(...await ocr(lienzos.flatMap((c) => tramos(c, 2200)), avance, ['6']), ...await ocr(lienzos.flatMap((c) => tramos(c, 1500)), avance, ['6'])); } return t; })(), 400000, 'el lector no respondió'); } catch (x) { textos = ['']; avance(''); LEC.error = 'No se pudo usar el lector automático (' + x.message + '). Cargue los datos viendo la imagen.'; } }
+    else if (sinTexto) { try { textos = await espera((async () => { const t = await ocr(lienzos, avance, lienzos.length > 3 ? ['6'] : ['6', '4']); if (lienzos.some((c) => c.height > 3500)) { avance('Ticket largo: segunda lectura por tramos…'); t.push(...await ocr(lienzos.flatMap((c) => tramos(c, 2200)), avance, ['6']), ...await ocr(lienzos.flatMap((c) => tramos(c, 1500)), avance, ['6'])); } return t; })(), 400000, 'el lector no respondió'); } catch (x) { textos = ['']; avance(''); LEC.error = 'No se pudo usar el lector automático (' + x.message + '). Cargue los datos viendo la imagen.'; } }
     LEC.r = leer(textos);
     // Fotos acostadas: se prueba girando la imagen
     if (sinTexto && !LEC.r.clase && !LEC.error && lienzos.length === 1 && textos.join('').trim()) for (const g of [270, 90]) { avance('La imagen parece estar girada: probando otra orientación…'); const l2 = lienzos.map((c) => girar(c, g)); const t2 = await ocr(l2, avance, ['6']); if (leer(t2).clase) { t2.push(...await ocr(l2, avance, ['4'])); LEC.r = leer(t2); LEC.img = miniatura(l2); break; } }
     if (LEC.error) { LEC.r.aviso = LEC.error; LEC.error = null; }
-    if (paginas > 6) LEC.r.aviso = (LEC.r.aviso || '') + ` El PDF tiene ${paginas} páginas: se leyeron las primeras 6.`;
+    if (paginas > 10) LEC.r.aviso = (LEC.r.aviso || '') + ` El PDF tiene ${paginas} páginas: se leyeron las primeras 10.`;
+    // Archivo combinado: notas de crédito de máquina fiscal que vienen junto al Reporte Z
+    LEC.ncs = []; if (LEC.r.clase === 'Z') { const vistos = new Set(); for (const t of (OCR.paginas || [])) { const n = leerNCFiscal(t, empresas()); if (n && n.campos.num && !vistos.has(n.campos.num)) { vistos.add(n.campos.num); LEC.ncs.push(n.campos); } } }
     if (LEC.r.emp && LEC.r.emp !== ST.emp) { ST.emp = LEC.r.emp; prefs.set('emp', ST.emp); toast('El documento es de ' + emp().nombre + ': se cambió de empresa.', 4500); }
     LEC.sop = (await Store.put('soportes', { nombre: file.name, img: LEC.img, emp: ST.emp }, true)).id;
     pintar(); { const es = $('#lecEstado'); if (es) es.innerHTML = '<div class="aviso pv">La imagen se leyó, pero el registro todavía NO está guardado: confirme los datos y presione Guardar.</div>'; }
