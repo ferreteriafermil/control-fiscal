@@ -126,6 +126,8 @@ td .nota{color:var(--gris);font-style:italic;font-size:12px}
 @media print{.side,.top,.tit .acc,.tabs,.demo,.noimp{display:none!important}.app{display:block}.main{padding:0;max-width:none}body{background:#fff;font-size:11px}th{background:#fff!important;color:#000!important;border:1px solid #000;position:static}td{border:1px solid #000;padding:3px 4px}.tw{border:0;overflow:visible}.card{border:0;padding:0}tr.tot td,.res tr.s td,.res tr.g td{background:#fff!important;color:#000!important}.soloimp{display:block!important}@page{size:letter landscape;margin:10mm}}
 .soloimp{display:none}
 .card.zoomL{grid-template-columns:1fr!important}.card.zoomL .img{max-height:none!important;cursor:zoom-out!important}
+.tw tbody tr:not(.tot) td:last-child:has(button){position:sticky;right:0;background:#fff;box-shadow:-8px 0 8px -8px rgba(0,0,0,.25);white-space:nowrap}
+.tw tbody tr.neg td:last-child:has(button){background:#fff7f7}
 </style>
 </head>
 <body>
@@ -751,7 +753,7 @@ if (typeof module !== "undefined") module.exports = { leerDocCompra, puntajeFact
 // Al subir el sistema a internet se pega aquí la configuración de Firebase. Con null funciona en MODO DE PRUEBA (datos solo en este navegador).
 const FB_CONFIG = {"apiKey": "AIzaSyBwQlWtk23peLfFouSLxJV4HNsZOdhJGk4", "authDomain": "control-fiscal-fermil-8cf33.firebaseapp.com", "projectId": "control-fiscal-fermil-8cf33", "storageBucket": "control-fiscal-fermil-8cf33.firebasestorage.app", "messagingSenderId": "966112462370", "appId": "1:966112462370:web:8127372660dd828270ec7b"};
 const ADMINS = ['administracionfermil@gmail.com'];
-const VERSION = '1.7';
+const VERSION = '1.8';
 
 const S = { empresas: new Map(), ventas: new Map(), compras: new Map(), ret: new Map(), banco: new Map(), periodos: new Map(), config: new Map() };
 const COLS_PER = ['ventas', 'compras', 'ret', 'banco'];
@@ -782,7 +784,7 @@ const Store = {
     if (!doc.id) doc.id = nuevoId();
     doc.ts = Date.now(); if (ST.user) doc.por = ST.user;
     if (col !== 'soportes') { S[col].set(doc.id, doc); limpiarMemo(); }
-    if (this.modo === 'firebase') await this.fdb.collection(col).doc(doc.id).set(JSON.parse(JSON.stringify(doc)));
+    if (this.modo === 'firebase') this.nube(this.fdb.collection(col).doc(doc.id).set(JSON.parse(JSON.stringify(doc))), col === 'soportes' ? 'la imagen de soporte' : 'el registro');
     else if (this.idb) await new Promise((ok, mal) => { const r = this._kv('readwrite').put(doc, col + '/' + doc.id); r.onsuccess = ok; r.onerror = () => mal(r.error); });
     else if (col === 'soportes') this._mem = (this._mem || new Map()).set(doc.id, doc);
     if (!silencio) pintar();
@@ -790,10 +792,13 @@ const Store = {
   },
   async del(col, id) {
     if (S[col]) { S[col].delete(id); limpiarMemo(); }
-    if (this.modo === 'firebase') await this.fdb.collection(col).doc(id).delete();
+    if (this.modo === 'firebase') this.nube(this.fdb.collection(col).doc(id).delete(), 'la eliminación');
     else if (this.idb) await new Promise((ok) => { const r = this._kv('readwrite').delete(col + '/' + id); r.onsuccess = ok; r.onerror = ok; });
     pintar();
   },
+  // Las escrituras a la nube no detienen la pantalla: se envían en segundo plano y se avisa si alguna falla
+  pend: 0,
+  nube(promesa, que) { this.pend++; pintarNube(); promesa.then(() => { this.pend--; pintarNube(); }, (x) => { this.pend--; pintarNube(); const perm = /permission/i.test((x && (x.code || x.message)) || ''); toast(perm ? 'Su usuario no tiene permiso para guardar. Avise a la administradora.' : `No se pudo guardar ${que} en la nube: ${(x && x.message) || 'sin conexión'}. Revise su internet y vuelva a guardarlo.`, 9000); }); },
   async soporte(id) {
     if (this.modo === 'firebase') { const d = await this.fdb.collection('soportes').doc(id).get(); return d.exists ? d.data() : null; }
     if (this.idb) return new Promise((ok) => { const r = this._kv('readonly').get('soportes/' + id); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null); });
@@ -810,7 +815,7 @@ const Store = {
   suscribir() {
     let faltan = 0; let t = null;
     const listo = () => { if (--faltan === 0) this.alCargar(); };
-    const sub = (col, q) => { faltan++; let primero = true; this.subs.push(q.onSnapshot((snap) => { snap.docChanges().forEach((c) => { if (c.type === 'removed') S[col].delete(c.doc.id); else S[col].set(c.doc.id, { ...c.doc.data(), id: c.doc.id }); }); limpiarMemo(); if (primero) { primero = false; listo(); } else { clearTimeout(t); t = setTimeout(() => { if (!$('.modal')) pintar(); }, 250); } },
+    const sub = (col, q) => { faltan++; let primero = true; this.subs.push(q.onSnapshot((snap) => { snap.docChanges().forEach((c) => { if (c.type === 'removed') S[col].delete(c.doc.id); else S[col].set(c.doc.id, { ...c.doc.data(), id: c.doc.id }); }); limpiarMemo(); if (primero) { primero = false; listo(); } else { const re = () => { clearTimeout(t); t = setTimeout(() => { if ($('.modal')) return; const a = document.activeElement; if (a && /^(SELECT|INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'checkbox') return re(); pintar(); }, 400); }; re(); } },
       (err) => { if (primero) { primero = false; listo(); } ST.errorAcceso = err.code === 'permission-denied'; if (ST.errorAcceso) pintarLogin('Su correo no está autorizado para este sistema. Pídale acceso a la administradora.'); })); };
     for (const c of ['empresas', 'periodos', 'config']) sub(c, this.fdb.collection(c));
     for (const c of COLS_PER) sub(c, this.fdb.collection(c).where('per', '>=', this.desde));
@@ -872,6 +877,8 @@ function leerForm() {
 }
 function pintarForm(salvo) { for (const c of FORM.campos) { if (!c.k || c.k === salvo) continue; const el = $('#f_' + c.k); if (!el) continue; if (c.t === 'chk') el.checked = !!FORM.v[c.k]; else if (c.t === 'num') { const t = bs(FORM.v[c.k] || 0); if (document.activeElement !== el) el.value = FORM.v[c.k] === '' || FORM.v[c.k] === null || FORM.v[c.k] === undefined ? '' : t; } else if (document.activeElement !== el) el.value = FORM.v[c.k] ?? ''; } }
 const guardarBorrador = () => { if (FORM.borr) prefs.set('borrador', { ...FORM.borr, v: FORM.v, t: Date.now() }); };
+function pintarNube() { const x = $('#nube'); if (!x) return; const n = Store.pend || 0; x.innerHTML = n ? `<span class="pill pv" title="No cierre la página hasta que termine">Guardando en la nube… (${n})</span>` : (Store.modo === 'firebase' ? '<span class="pill ok">Todo guardado</span>' : ''); }
+window.addEventListener('beforeunload', (ev) => { if (Store.pend > 0) { ev.preventDefault(); ev.returnValue = ''; } });
 function abrirForm({ titulo, campos, v, alCambiar, alGuardar, aviso = '', img = null, guardar = 'Guardar', eliminar = null, borr = null, despues = null }) {
   Object.assign(FORM, { campos, v: { ...v }, alCambiar, alGuardar, borr, despues });
   const cuerpoForm = `<div id="favisos">${aviso}</div><div class="form">${campos.map((c) => htmlCampo(c, FORM.v)).join('')}</div>`;
@@ -940,13 +947,13 @@ function pintar() {
       <div><label for="selEmp">Empresa</label><select id="selEmp">${empresas().map((x) => `<option value="${x.id}" ${x.id === e.id ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></div>
       <div><label for="selPer">Mes</label><input type="month" id="selPer" value="${ST.per}"></div>
       <div><label>Condición en ${esc(nombreMes(ST.per))}</label>${pillCond(e, ST.per)}</div>
-      <div style="margin-left:auto" class="mini">${esc(e.razon)} · ${esc(e.rif)}</div></div>
+      <div style="margin-left:auto;text-align:right" class="mini">${esc(e.razon)} · ${esc(e.rif)}<div id="nube" style="margin-top:3px"></div></div></div>
       ${Store.modo === 'local' ? `<div class="demo">Modo de prueba: los datos se guardan solo en este navegador${Store.sinDisco ? ' (y se pierden al cerrar la página)' : ''}. Use Configuración → Respaldo para no perderlos.</div>` : ''}
       ${(() => { const b = prefs.get('borrador', null); if (!b || $('.modal')) return ''; const ne = (S.empresas.get(b.emp) || {}).nombre || ''; return `<div class="demo" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>Quedó sin guardar ${esc(b.nombre)} de ${esc(ne)}</b> (${new Date(b.t).toLocaleString('es-VE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}). <button class="btn ch" data-a="contBorr">Continuar donde quedó</button><button class="btn sec ch" data-a="descBorr">Descartar</button></div>`; })()}
       <main class="main" id="main">${(VISTAS[ST.vista] || VISTAS.inicio)(e)}</main></div></div>`;
   $('#selEmp').onchange = (ev) => { ST.emp = ev.target.value; prefs.set('emp', ST.emp); pintar(); };
   $('#selPer').onchange = (ev) => { if (!/^\d{4}-\d{2}$/.test(ev.target.value)) return; ST.per = ev.target.value; Store.ampliar(ST.per); pintar(); };
-  window.scrollTo(0, sc);
+  window.scrollTo(0, sc); pintarNube();
   if (ST.vista === 'cargar' && typeof prepararDrop === 'function') prepararDrop();
 }
 document.addEventListener('click', (ev) => { const b = ev.target.closest('[data-a]'); if (!b) return; const f = ACC[b.dataset.a]; if (f) { if (b.type !== 'checkbox') ev.preventDefault(); f(b.dataset, b); } });
@@ -1079,22 +1086,23 @@ function proximoComprobante(e, per) { const pre = (/^\d{4}-\d{2}$/.test(per) ? p
 const proveedores = () => { const m = new Map(), L = lista(S.compras); for (const d of L) if (d.rif && d.prov && d.tipo !== 'PROV') m.set(normRif(d.rif), d.prov); for (const d of L) if (d.tipo === 'PROV' && d.rif && d.prov) m.set(normRif(d.rif), d.prov); return m; };
 function formCompra(e, tipo, d, extra = {}) {
   const nom = { FAC: 'Factura de compra', NC: 'Nota de crédito de compra', ND: 'Nota de débito de compra' }[tipo];
-  const v = d ? { ...d } : { tipo, emp: e.id, fecha: hoyISO(), rif: '', prov: '', num: '', control: '', afect: '', exento: 0, base: 0, alic: 16, iva: 0, retPct: 0, retMonto: 0, comp: '', fechaRet: '', ...extra.campos };
+  const v = d ? { ...d } : { tipo, emp: e.id, fecha: hoyISO(), rif: '', prov: '', num: '', control: '', afect: '', exento: 0, base: 0, alic: 16, iva: 0, desc: 0, retPct: 0, retMonto: 0, comp: '', fechaRet: '', ...extra.campos };
   if (!v.per) { v.per = 'PEND'; v.q = qDeFecha(v.fecha); } if (extra.sop) v.sop = extra.sop;
   if (d && d.retPct === undefined) v.retPct = n0(d.retMonto) && n0(d.iva) ? Math.round(n0(d.retMonto) / n0(d.iva) * 100) : 0;
-  v.total = r2(n0(v.exento) + n0(v.base) + n0(v.iva)); const conRet = !!(d && (n0(d.retMonto) || d.comp));
+  v.desc = n0(v.desc); v.total = r2(n0(v.exento) + n0(v.base) + n0(v.iva)); v.neto = r2(v.total - v.desc); const conRet = !!(d && (n0(d.retMonto) || d.comp));
   const pv = proveedores(); { const n = pv.get(normRif(v.rif)); if (n && !d) v.prov = n; }
   const campos = [{ k: 'fecha', l: 'Fecha de la factura', t: 'date', a: 'a3', req: true }, { k: 'rif', l: 'RIF del proveedor', a: 'a3', req: true, lista: [...pv.keys()] }, { k: 'prov', l: 'Nombre o razón social', a: 'a6', req: true },
     { k: 'num', l: 'Nº de ' + (tipo === 'FAC' ? 'factura' : 'nota'), a: 'a3', req: true }, { k: 'control', l: 'Nº de control', a: 'a3', ay: 'Si no trae, escriba N/A.' }, ...(tipo !== 'FAC' ? [{ k: 'afect', l: 'Factura afectada', a: 'a3', req: true }] : []),
     { t: 'sec', l: 'Montos' }, { k: 'exento', l: 'Exento / sin crédito', t: 'num', a: 'a2' }, { k: 'base', l: 'Base imponible', t: 'num', a: 'a3' }, { k: 'alic', l: 'Alícuota', t: 'sel', a: 'a2', o: [[16, '16 %'], [8, '8 %'], [31, '31 %']] }, { k: 'iva', l: 'IVA (crédito fiscal)', t: 'num', a: 'a2' }, { k: 'total', l: 'Total factura', t: 'num', a: 'a3', ro: true },
+    { k: 'desc', l: 'Descuento después del IVA', t: 'num', a: 'a4', ay: 'Solo si la factura lo trae debajo del IVA. No cambia la base ni el IVA.' }, { k: 'neto', l: 'Neto a pagar', t: 'num', a: 'a4', ro: true },
     ...(conRet ? [{ t: 'sec', l: 'Retención de IVA ya emitida' }, { k: 'retPct', l: '% retenido', t: 'sel', a: 'a3', o: [[75, '75 %'], [100, '100 %'], [0, 'Sin retención']] }, { k: 'retMonto', l: 'IVA retenido', t: 'num', a: 'a3' }, { k: 'comp', l: 'Nº de comprobante', a: 'a3' }, { k: 'fechaRet', l: 'Fecha de retención', t: 'date', a: 'a3' }] : []),
     { k: 'obs', l: 'Observaciones', a: 'a12' }, { t: 'html', html: `<div class="mini">${v.per === 'PEND' ? 'Queda en la <b>relación de compras</b>. Desde ahí se elige cuándo entra al libro y se le hace la retención.' : 'Está en el libro de <b>' + esc(nombreMes(v.per)) + '</b>.'}</div>` }, htmlSoporte(v)];
   abrirForm({ titulo: d ? `${nom} Nº ${d.num}` : 'Nueva ' + nom.toLowerCase(), campos, v, img: extra.img || null, aviso: extra.aviso || '', borr: d ? null : { k: 'C', tipo, emp: e.id, nombre: 'una ' + nom.toLowerCase() }, despues: extra.despues || null,
     alCambiar: (val, k) => { if (k === 'rif') { const n = pv.get(normRif(val.rif)); if (n) val.prov = n; }
       if (k === 'base' || k === 'alic') val.iva = r2(val.base * val.alic / 100);
       if (conRet && (k === 'base' || k === 'alic' || k === 'iva' || k === 'retPct')) { val.retMonto = r2(n0(val.iva) * (+val.retPct) / 100); if (!val.retMonto && k === 'retPct') val.comp = ''; }
-      val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); },
-    alGuardar: async (val) => { const er = validarPeriodo(e, val, d); if (er) return er; val.alic = +val.alic; val.retPct = +val.retPct || 0; val.rif = normRif(val.rif);
+      val.total = r2(n0(val.exento) + n0(val.base) + n0(val.iva)); val.neto = r2(val.total - n0(val.desc)); },
+    alGuardar: async (val) => { const er = validarPeriodo(e, val, d); if (er) return er; if (n0(val.desc) < 0 || n0(val.desc) > r2(n0(val.exento) + n0(val.base) + n0(val.iva))) return 'El descuento no puede ser mayor que el total de la factura.'; val.desc = r2(n0(val.desc)); val.alic = +val.alic; val.retPct = +val.retPct || 0; val.rif = normRif(val.rif);
       if (!/^[JGVEPC]-\d{8}-\d$/.test(val.rif)) return 'El RIF del proveedor no es válido. Formato: J-12345678-9.';
       if (lista(S.compras).some((x) => x.id !== val.id && x.emp === e.id && x.tipo === tipo && rifKey(x.rif) === rifKey(val.rif) && (soloNum(x.num) ?? x.num) === (soloNum(val.num) ?? val.num))) return `Esa ${nom.toLowerCase()} ya está cargada (mismo proveedor y número).`;
       delete val.total; delete val.neto; await Store.put('compras', { ...val, tipo, emp: e.id }, true);
@@ -1119,6 +1127,8 @@ ACC.incluirLibro = () => { const e = emp(); const ids = $$('.selRel:checked').ma
       for (const d of D) { const c = comps.get(rifKey(d.rif)); const conR = c && !d.comp; await Store.put('compras', { ...d, per: ST.per, q: esp ? q : (d.fecha.slice(0, 7) === ST.per ? qDeFecha(d.fecha) : 1), ...(conR ? { comp: c, fechaRet: v.fechaRet, retPct: +v.pct, retMonto: r2(n0(d.iva) * (+v.pct) / 100), sinRet: false, provDir: d.provDir || dirProv(rifKey(d.rif)) } : (esp && !d.comp ? { sinRet: !v.hacerRet } : {})) }, true); }
       if (comps.size) { ST.vista = 'retenciones'; ST.tab.retenciones = 'pra'; toast(`${ids.length} factura(s) en el libro y ${comps.size} comprobante(s) de retención emitidos. Ya puede imprimirlos.`, 6000); } else { ST.filtro.compras = 'libro'; toast(`${ids.length} factura(s) incluidas en el libro.`); } } }); };
 ACC.sacarLibro = async (d) => { const e = emp(); const x = S.compras.get(d.id); if (!esAdmin() && estaCerrado(e, x)) return toast('El período está cerrado: solo el administrador puede cambiarlo.'); await Store.put('compras', { ...x, per: 'PEND' }); toast('La factura volvió a la relación de compras.' + (x.comp ? ' Conserva su comprobante de retención.' : '')); };
+const ORDC = { fecha: (d) => d.fecha, prov: (d) => sinAc(d.prov || '').toUpperCase(), num: (d) => String(d.num).padStart(14, '0'), control: (d) => String(d.control || ''), exento: (d) => n0(d.exento), base: (d) => n0(d.base), iva: (d) => n0(d.iva), total: (d) => n0(d.exento) + n0(d.base) + n0(d.iva), ret: (d) => n0(d.retMonto), comp: (d) => String(d.comp || '') };
+ACC.ordenC = (d) => { const o = ST.ordenC || { k: 'fecha', dir: 1 }; ST.ordenC = o.k === d.k ? { k: d.k, dir: -o.dir } : { k: d.k, dir: 1 }; const marc = $$('.selRel:checked').map((x) => x.value); pintar(); marc.forEach((id) => { const c = $(`.selRel[value="${id}"]`); if (c) c.checked = true; }); };
 ACC.marcarRel = (d, el) => { $$('.selRel').forEach((x) => { x.checked = el.checked; }); };
 /* Directorio de proveedores (se guarda junto a las compras, compartido por todas las empresas) */
 const dirProveedores = () => { const m = new Map(); for (const d of lista(S.compras)) { if (!d.rif || !d.prov) continue; const k = rifKey(d.rif); const x = m.get(k) || { rif: normRif(d.rif), prov: d.prov, provDir: '', n: 0 }; if (d.tipo === 'PROV') { x.prov = d.prov; x.provDir = d.provDir || x.provDir; x.fijo = true; } else { x.n++; if (!x.fijo) x.prov = d.prov; if (d.provDir && !x.provDir) x.provDir = d.provDir; } m.set(k, x); } return [...m.values()].sort((a, b) => a.prov.localeCompare(b.prov)); };
@@ -1135,15 +1145,17 @@ VISTAS.compras = (e) => {
     return tituloVista('Compras', 'Proveedores de todo el grupo', `<button class="btn" data-a="editProv">+ Proveedor</button><label class="btn sec" style="cursor:pointer">Importar proveedores (Excel)<input type="file" id="impProv" accept=".xls,.xlsx,.csv" hidden></label>`) + pest
       + `<div class="aviso in">Con el RIF, el sistema completa solo el nombre al cargar una factura y la dirección en el comprobante de retención. El Excel debe tener columnas RIF, Nombre y Dirección. Cada proveedor nuevo que aparezca en una factura se agrega aquí solo.</div>`
       + (P.length ? `<div class="tw"><table><thead><tr><th>RIF</th><th>Nombre o razón social</th><th>Dirección fiscal</th><th class="c">Facturas</th><th></th></tr></thead><tbody>${P.map((x) => `<tr><td><b>${esc(x.rif)}</b></td><td>${esc(x.prov)}</td><td>${x.provDir ? esc(x.provDir) : '<span class="pill pv">FALTA</span>'}</td><td class="c">${x.n}</td><td class="r"><button class="btn sec ch" data-a="editProv" data-rk="${rifKey(x.rif)}">Editar</button></td></tr>`).join('')}</tbody></table></div>` : vacio('Aún no hay proveedores', 'Agréguelos a mano o importe su lista en Excel.')); }
-  const rows = (f === 'rel' ? rel : f === 'libro' ? lib : mias).sort((a, b) => a.fecha.localeCompare(b.fecha) || String(a.num).localeCompare(String(b.num)));
-  const s = (k) => r2(rows.reduce((a, d) => a + signo(d.tipo) * n0(d[k]), 0)); const conRet = esp || rows.some((d) => n0(d.retMonto));
-  const cuerpo = rows.length ? `<div class="tw"><table><thead><tr>${f === 'rel' ? '<th class="c"><input type="checkbox" data-a="marcarRel" aria-label="Marcar todas"></th>' : ''}<th>Fecha</th><th>Proveedor</th><th>Documento</th><th>Control</th><th class="r">Exento</th><th class="r">Base</th><th class="r">IVA</th><th class="r">Total</th>${conRet ? '<th class="r">IVA retenido</th><th>Comprobante</th>' : ''}<th>Libro</th><th></th></tr></thead><tbody>${rows.map((d) => { const sg = signo(d.tipo);
-    return `<tr class="${sg < 0 ? 'neg' : ''}">${f === 'rel' ? `<td class="c"><input type="checkbox" class="selRel" value="${d.id}" aria-label="Seleccionar factura ${esc(d.num)}"></td>` : ''}<td>${fechaVE(d.fecha)}${d.per !== 'PEND' ? otroMes(d) + candado(e, d) : ''}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${d.tipo === 'FAC' ? '' : d.tipo + ' '}<b>${esc(d.num)}</b>${d.afect ? `<div class="nota">afecta ${esc(d.afect)}</div>` : ''}</td><td>${esc(d.control)}</td>${tdn(sg * n0(d.exento))}${tdn(sg * n0(d.base))}${tdn(sg * n0(d.iva))}${tdn(sg * (n0(d.exento) + n0(d.base) + n0(d.iva)))}${conRet ? `${tdn(sg * n0(d.retMonto))}<td>${esc(d.comp || '')}${d.islrComp ? `<div class="nota">ISLR ${esc(d.islrComp)}</div>` : ''}</td>` : ''}
-      <td>${libroDe(e, d)}${d.per !== 'PEND' && d.per === ST.per ? ` <button class="btn sec ch" data-a="sacarLibro" data-id="${d.id}" title="Devolver a la relación">Sacar</button>` : ''}</td><td class="r">${clip(d)} <button class="btn sec ch" data-a="editCompra" data-id="${d.id}">Editar</button> <button class="btn rojo ch" data-a="borrar" data-col="compras" data-id="${d.id}">Eliminar</button></td></tr>`; }).join('')}
-    <tr class="tot">${f === 'rel' ? '<td></td>' : ''}<td colspan="4">TOTAL · ${rows.length} documento(s)</td>${tdn(s('exento'))}${tdn(s('base'))}${tdn(s('iva'))}${tdn(s('exento') + s('base') + s('iva'))}${conRet ? `${tdn(s('retMonto'))}<td></td>` : ''}<td></td><td></td></tr></tbody></table></div>`
+  const ord = ST.ordenC || { k: 'fecha', dir: 1 }; const fo = ORDC[ord.k] || ORDC.fecha; const cmp = (x, y) => (typeof x === 'number' ? x - y : String(x).localeCompare(String(y)));
+  const rows = (f === 'rel' ? rel : f === 'libro' ? lib : mias).sort((a, b) => ord.dir * cmp(fo(a), fo(b)) || a.fecha.localeCompare(b.fecha) || String(a.num).localeCompare(String(b.num)));
+  const th = (k, l, cls = '') => `<th class="${cls}" style="cursor:pointer;user-select:none;white-space:nowrap" data-a="ordenC" data-k="${k}" title="Toque para ordenar por ${l.toLowerCase()}" aria-sort="${ord.k === k ? (ord.dir > 0 ? 'ascending' : 'descending') : 'none'}">${l} ${ord.k === k ? (ord.dir > 0 ? '▲' : '▼') : '<span style="opacity:.45">↕</span>'}</th>`; const hayDesc = rows.some((d) => n0(d.desc));
+  const s = (k) => r2(rows.reduce((a, d) => a + signo(d.tipo) * n0(d[k]), 0)); const conRet = (esp && f !== 'rel') || rows.some((d) => n0(d.retMonto) || d.comp); const colLibro = f !== 'rel';
+  const cuerpo = rows.length ? `<div class="tw"><table><thead><tr>${f === 'rel' ? '<th class="c"><input type="checkbox" data-a="marcarRel" aria-label="Marcar todas"></th>' : ''}${th('fecha', 'Fecha')}${th('prov', 'Proveedor')}${th('num', 'Documento')}${th('control', 'Control')}${th('exento', 'Exento', 'r')}${th('base', 'Base', 'r')}${th('iva', 'IVA', 'r')}${th('total', 'Total', 'r')}${hayDesc ? '<th class="r">Descuento</th><th class="r">Neto a pagar</th>' : ''}${conRet ? th('ret', 'IVA retenido', 'r') + th('comp', 'Comprobante') : ''}${colLibro ? '<th>Libro</th>' : ''}<th></th></tr></thead><tbody>${rows.map((d) => { const sg = signo(d.tipo);
+    return `<tr class="${sg < 0 ? 'neg' : ''}">${f === 'rel' ? `<td class="c"><input type="checkbox" class="selRel" value="${d.id}" aria-label="Seleccionar factura ${esc(d.num)}"></td>` : ''}<td>${fechaVE(d.fecha)}${d.per !== 'PEND' ? otroMes(d) + candado(e, d) : ''}</td><td>${esc(d.prov)}<div class="nota">${esc(d.rif)}</div></td><td>${d.tipo === 'FAC' ? '' : d.tipo + ' '}<b>${esc(d.num)}</b>${d.afect ? `<div class="nota">afecta ${esc(d.afect)}</div>` : ''}</td><td>${esc(d.control)}</td>${tdn(sg * n0(d.exento))}${tdn(sg * n0(d.base))}${tdn(sg * n0(d.iva))}${tdn(sg * (n0(d.exento) + n0(d.base) + n0(d.iva)))}${hayDesc ? tdn(sg * n0(d.desc)) + tdn(sg * (n0(d.exento) + n0(d.base) + n0(d.iva) - n0(d.desc))) : ''}${conRet ? `${tdn(sg * n0(d.retMonto))}<td>${esc(d.comp || '')}${d.islrComp ? `<div class="nota">ISLR ${esc(d.islrComp)}</div>` : ''}</td>` : ''}
+      ${colLibro ? '<td>' : '<!--'}${libroDe(e, d)}${d.per !== 'PEND' && d.per === ST.per ? ` <button class="btn sec ch" data-a="sacarLibro" data-id="${d.id}" title="Devolver a la relación">Sacar</button>` : ''}${colLibro ? '</td>' : '-->'}<td class="r">${clip(d)} <button class="btn sec ch" data-a="editCompra" data-id="${d.id}">Editar</button> <button class="btn rojo ch" data-a="borrar" data-col="compras" data-id="${d.id}">Eliminar</button></td></tr>`; }).join('')}
+    <tr class="tot">${f === 'rel' ? '<td></td>' : ''}<td colspan="4">TOTAL · ${rows.length} documento(s)</td>${tdn(s('exento'))}${tdn(s('base'))}${tdn(s('iva'))}${tdn(s('exento') + s('base') + s('iva'))}${hayDesc ? tdn(s('desc')) + tdn(s('exento') + s('base') + s('iva') - s('desc')) : ''}${conRet ? `${tdn(s('retMonto'))}<td></td>` : ''}${colLibro ? '<td></td>' : ''}<td></td></tr></tbody></table></div>`
     : vacio({ rel: 'No hay facturas en la relación', libro: 'El libro de compras de este mes está vacío', todas: 'Aún no hay compras cargadas' }[f], f === 'libro' ? 'Vaya a "1 · Relación de compras", marque las facturas que va a declarar y toque "Incluir en el libro".' : f === 'rel' ? 'Cargue aquí cada factura fiscal apenas llegue. Se quedan en esta lista, mes tras mes, hasta que usted decida incluirlas en un libro.' : '');
   return tituloVista('Compras', `${e.nombre} · relación de compras fiscales y libro de ${nombreMes(ST.per)}`, acciones) + pest
-    + (f === 'rel' ? `<div class="aviso in" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:260px">Todas las facturas fiscales que han llegado y aún no se declaran. Marque las que van al libro de <b>${esc(nombreMes(ST.per))}</b>${esp ? ' y en el mismo paso se les hace la retención' : ''}.</span><button class="btn ama" data-a="incluirLibro">Incluir las marcadas en el libro${esp ? ' y hacer la retención' : ''}</button></div>` : '') + cuerpo;
+    + (f === 'rel' ? `<div class="aviso in" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:260px">Todas las facturas fiscales que han llegado y aún no se declaran. Marque las que van al libro de <b>${esc(nombreMes(ST.per))}</b>${esp ? ' y en el mismo paso se les hace la retención' : ''}. Toque el título de una columna (Proveedor, Fecha…) para ordenar la lista.</span><button class="btn ama" data-a="incluirLibro">Incluir las marcadas en el libro${esp ? ' y hacer la retención' : ''}</button></div>` : '') + cuerpo;
 };
 ACC.filtro = (d) => { ST.filtro[d.v] = d.f; pintar(); };
 
@@ -1647,14 +1659,14 @@ function abrirLote(nombre) { const pv = proveedores(); const inp = (i, k, v, cls
       <label style="display:flex;gap:8px;align-items:center;font-weight:bold;color:var(--verde);margin-bottom:8px"><input type="checkbox" data-li="${i}" data-lk="inc" checked> Página ${i + 1}: guardar esta factura ${!f.ok ? '<span class="pill pv">NO SE PUDO LEER · llénela a mano</span>' : f.cuadra ? '<span class="pill ok">MONTOS CUADRAN</span>' : '<span class="pill pv">REVISE LOS MONTOS</span>'}</label>
       <div style="display:grid;grid-template-columns:repeat(12,1fr);gap:8px 10px">${lab('Tipo', `<select data-li="${i}" data-lk="tipo" style="width:100%;border:1px solid #c5cbc5;border-radius:7px;padding:7px 8px">${[['FAC', 'Factura'], ['NC', 'Nota de crédito'], ['ND', 'Nota de débito']].map(([a, b]) => `<option value="${a}" ${c.tipo === a ? 'selected' : ''}>${b}</option>`).join('')}</select>`, 3)}${lab('Fecha', inp(i, 'fecha', c.fecha || '', '', 'type="date"'), 3)}${lab('RIF proveedor', inp(i, 'rif', c.rif ? normRif(c.rif) : '', '', 'list="dlProvL"'), 3)}${lab('Nº factura', inp(i, 'num', c.num || ''), 3)}
         ${lab('Proveedor', inp(i, 'prov', nom), 6)}${lab('Nº control', inp(i, 'control', c.control || ''), 3)}${lab('Fact. afectada (solo notas)', inp(i, 'afect', c.afect || ''), 3)}
-        ${lab('Exento', inp(i, 'exento', c.exento ? bs(c.exento) : '', 'num', 'inputmode="decimal"'), 3)}${lab('Base imponible', inp(i, 'base', c.base ? bs(c.base) : '', 'num', 'inputmode="decimal"'), 3)}${lab('IVA', inp(i, 'iva', c.iva ? bs(c.iva) : '', 'num', 'inputmode="decimal"'), 3)}${lab('Total', `<input data-li="${i}" data-lk="total" readonly tabindex="-1" value="${bs(n0(c.exento) + n0(c.base) + n0(c.iva))}" style="width:100%;border:1px solid #c5cbc5;border-radius:7px;padding:7px 8px;text-align:right;background:#f1f4f1">`, 3)}</div>
+        ${lab('Exento', inp(i, 'exento', c.exento ? bs(c.exento) : '', 'num', 'inputmode="decimal"'), 2)}${lab('Base imponible', inp(i, 'base', c.base ? bs(c.base) : '', 'num', 'inputmode="decimal"'), 3)}${lab('IVA', inp(i, 'iva', c.iva ? bs(c.iva) : '', 'num', 'inputmode="decimal"'), 2)}${lab('Total', `<input data-li="${i}" data-lk="total" readonly tabindex="-1" value="${bs(n0(c.exento) + n0(c.base) + n0(c.iva))}" style="width:100%;border:1px solid #c5cbc5;border-radius:7px;padding:7px 8px;text-align:right;background:#f1f4f1">`, 3)}${lab('Descuento', inp(i, 'desc', '', 'num', 'inputmode="decimal" title="Solo si la factura trae un descuento después del IVA"'), 2)}</div>
       <div class="err" data-lerr="${i}" style="font-weight:bold"></div></div></div>`; }).join('') + `<datalist id="dlProvL">${[...pv.keys()].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`,
     `<div class="err" id="loteErr" role="alert" style="flex-basis:100%;text-align:right;font-weight:bold;min-height:0"></div><button class="btn sec" data-a="cerrar">Cancelar</button><button class="btn" data-a="guardarLoteC">Guardar en la relación de compras</button>`, true);
   $('#capa .cu').addEventListener('input', (ev) => { const i = ev.target.dataset.li, k = ev.target.dataset.lk; if (i === undefined) return; const g = (kk) => $(`[data-li="${i}"][data-lk="${kk}"]`);
     if (k === 'rif') { const n = proveedores().get(normRif(ev.target.value)); if (n) g('prov').value = n; } if (k === 'base') g('iva').value = bs(n0(ev.target.value) * 0.16); if (['base', 'iva', 'exento'].includes(k)) g('total').value = bs(n0(g('exento').value) + n0(g('base').value) + n0(g('iva').value)); });
 }
 ACC.guardarLoteC = async () => { const e = emp(); const g = (i, k) => $(`[data-li="${i}"][data-lk="${k}"]`); const docs = []; let mal = 0; const ya = new Set(lista(S.compras).filter((d) => d.emp === e.id).map((d) => rifKey(d.rif) + '|' + d.tipo + '|' + (soloNum(d.num) ?? d.num)));
-  for (const [i] of LOTE.filas.entries()) { const er = $(`[data-lerr="${i}"]`); er.textContent = ''; if (!g(i, 'inc').checked) continue; const d = { tipo: g(i, 'tipo').value, fecha: g(i, 'fecha').value, rif: normRif(g(i, 'rif').value), prov: g(i, 'prov').value.trim().toUpperCase(), num: g(i, 'num').value.trim(), control: g(i, 'control').value.trim(), afect: g(i, 'afect').value.trim(), exento: r2(n0(g(i, 'exento').value)), base: r2(n0(g(i, 'base').value)), alic: 16, iva: r2(n0(g(i, 'iva').value)) };
+  for (const [i] of LOTE.filas.entries()) { const er = $(`[data-lerr="${i}"]`); er.textContent = ''; if (!g(i, 'inc').checked) continue; const d = { tipo: g(i, 'tipo').value, fecha: g(i, 'fecha').value, rif: normRif(g(i, 'rif').value), prov: g(i, 'prov').value.trim().toUpperCase(), num: g(i, 'num').value.trim(), control: g(i, 'control').value.trim(), afect: g(i, 'afect').value.trim(), exento: r2(n0(g(i, 'exento').value)), base: r2(n0(g(i, 'base').value)), alic: 16, iva: r2(n0(g(i, 'iva').value)), desc: r2(n0(g(i, 'desc').value)) };
     const k = rifKey(d.rif) + '|' + d.tipo + '|' + (soloNum(d.num) ?? d.num);
     const falla = !validISO(d.fecha) ? 'Falta la fecha.' : !/^[JGVEPC]-\d{8}-\d$/.test(d.rif) ? 'El RIF no es válido (J-12345678-9).' : !d.prov ? 'Falta el nombre del proveedor.' : !d.num ? 'Falta el número del documento.' : !(d.base || d.exento) ? 'Faltan los montos.' : d.tipo !== 'FAC' && !d.afect ? 'Falta la factura afectada.' : ya.has(k) ? 'Esta factura ya está cargada (mismo proveedor y número).' : '';
     if (falla) { er.textContent = falla; mal++; continue; } ya.add(k); docs.push({ d, i }); }
