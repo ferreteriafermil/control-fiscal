@@ -761,7 +761,7 @@ if (typeof module !== "undefined") module.exports = { leerDocCompra, puntajeFact
 // Al subir el sistema a internet se pega aquí la configuración de Firebase. Con null funciona en MODO DE PRUEBA (datos solo en este navegador).
 const FB_CONFIG = {"apiKey": "AIzaSyBwQlWtk23peLfFouSLxJV4HNsZOdhJGk4", "authDomain": "control-fiscal-fermil-8cf33.firebaseapp.com", "projectId": "control-fiscal-fermil-8cf33", "storageBucket": "control-fiscal-fermil-8cf33.firebasestorage.app", "messagingSenderId": "966112462370", "appId": "1:966112462370:web:8127372660dd828270ec7b"};
 const ADMINS = ['administracionfermil@gmail.com'];
-const VERSION = '2.0';
+const VERSION = '2.1';
 
 const S = { empresas: new Map(), ventas: new Map(), compras: new Map(), ret: new Map(), banco: new Map(), periodos: new Map(), config: new Map() };
 const COLS_PER = ['ventas', 'compras', 'ret', 'banco'];
@@ -823,6 +823,7 @@ const Store = {
     const base = 'https://www.gstatic.com/firebasejs/10.12.2/';
     for (const f of ['firebase-app-compat.js', 'firebase-auth-compat.js', 'firebase-firestore-compat.js']) await cargarScript(base + f);
     firebase.initializeApp(FB_CONFIG); this.auth = firebase.auth(); this.fdb = firebase.firestore();
+    try { await this.fdb.enablePersistence({ synchronizeTabs: true }); } catch (x) { /* otro navegador o modo privado: sigue sin caché */ }
     this.auth.onAuthStateChanged((u) => { this.subs.forEach((f) => f()); this.subs = []; for (const k in S) S[k].clear(); ST.listo = false;
       if (!u) { ST.user = null; return pintarLogin(); }
       ST.user = u.email; this.desde = addMes(hoyISO().slice(0, 7), -4); this.suscribir(); });
@@ -932,7 +933,7 @@ function pintarLogin(error = '') {
   };
 }
 function salir() {
-  confirmar('Salir del sistema', 'Se cerrará su sesión. Todo lo que cargó ya está guardado.', 'Salir', async () => { if (Store.modo === 'firebase') await Store.auth.signOut(); else { ST.user = null; ST.listo = false; pintarLogin(); } }, false);
+  confirmar('Salir del sistema', 'Se cerrará su sesión. Todo lo que cargó ya está guardado.', 'Salir', async () => { if (Store.modo === 'firebase') { if (Store.pend) { toast('Espere: todavía se está guardando en la nube.'); return; } await Store.auth.signOut(); try { await Store.fdb.terminate(); await Store.fdb.clearPersistence(); } catch (x) { /* otra pestaña abierta: se limpia al cerrarla */ } location.reload(); } else { ST.user = null; ST.listo = false; pintarLogin(); } }, false);
 }
 function arrancar() {
   if (!ST.emp || !S.empresas.get(ST.emp)) ST.emp = prefs.get('emp', null);
@@ -985,7 +986,7 @@ ACC.contBorr = async () => { const b = prefs.get('borrador', null); if (!b) retu
 ACC.salir = () => salir();
 ACC.menu = () => $('#side').classList.toggle('ab');
 ACC.emp = (d) => { ST.emp = d.id; prefs.set('emp', d.id); ST.vista = 'inicio'; pintar(); window.scrollTo(0, 0); };
-ACC.verSop = async (d) => { const s = await Store.soporte(d.id); if (!s) return toast('No se encontró la imagen de este soporte.'); modal('Soporte: ' + (s.nombre || ''), `<div class="lect" style="grid-template-columns:1fr"><div class="img" style="max-height:78vh">${imgsHtml(s.imgs || s.img)}</div></div>`, '<button class="btn" data-a="cerrar">Cerrar</button>', true); };
+ACC.verSop = async (d) => { const s = await Store.soporte(d.id); if (!s) { const r = COLS_PER.flatMap((c) => lista(S[c])).find((x) => x.sop === d.id && x.sopArch); return toast(r ? 'Esta imagen se archivó en ' + r.sopArch + '. Búsquela en su computadora o en Drive.' : 'No se encontró la imagen de este soporte.', 6000); } modal('Soporte: ' + (s.nombre || ''), `<div class="lect" style="grid-template-columns:1fr"><div class="img" style="max-height:78vh">${imgsHtml(s.imgs || s.img)}</div></div>`, '<button class="btn" data-a="cerrar">Cerrar</button>', true); };
 const tabs = (v, ops) => `<div class="tabs" role="tablist">${ops.map(([k, l]) => `<button role="tab" aria-selected="${(ST.tab[v] || ops[0][0]) === k}" class="${(ST.tab[v] || ops[0][0]) === k ? 'on' : ''}" data-a="tab" data-t="${k}">${esc(l)}</button>`).join('')}</div>`;
 const pintaAlertas = (A, conEmp) => (A.length ? A.map((a) => `<div class="al ${a.sev}" data-a="${conEmp ? 'emp' : 'ir'}" data-v="${a.vista}" data-id="${a.emp}" role="button" tabindex="0"><div>${conEmp ? `<span class="em">${esc((S.empresas.get(a.emp) || {}).nombre)}</span>` : ''}<b>${esc(a.titulo)}</b><span>${esc(a.detalle)}</span></div></div>`).join('') : vacio('Todo en orden', 'No hay alertas con la información cargada hasta ahora.'));
 
@@ -1415,6 +1416,40 @@ ACC.cerrarPer = (d) => { const e = emp(); const P = periodosActuales().find((x) 
       await Store.put('periodos', { ...docPeriodo(e, P), cerrado: true, manual, fechaCierre: hoyISO(), cerradoPor: ST.nombre, excSig: v.excSig, retSig: v.retSig, pagar: v.pagar, calculado: { pagar: r.pagar, excSig: r.excSig, retSig: r.retSig }, debito: r.debito, credito: r.credito, excAnt: r.excAnt, retAplic: r.retAplic, ventasBase: r.ventas.base, comprasBase: r.compras.base, retPracticadas: r.retPracticadas, igtf: r.igtf, analisis: analisisEscrito(S, e, ST.per) }, true);
       toast('Período cerrado. El excedente pasa al siguiente.'); } }); };
 ACC.reabrir = (d) => { const e = emp(); const P = periodosActuales().find((x) => x.pk === d.pk); confirmar('Reabrir ' + P.nombre, 'Se podrán modificar los registros otra vez y los saldos del período siguiente volverán a ser estimados.', 'Reabrir', async () => { await Store.put('periodos', { ...docPeriodo(e, P), cerrado: false }); }, false); };
+/* ───────── Archivo mensual de imágenes: se descargan en un ZIP y se liberan de la nube ───────── */
+const regsConImagen = (e, per) => COLS_PER.flatMap((col) => lista(S[col]).filter((d) => d.emp === e.id && d.per === per && d.sop).map((d) => ({ col, d })));
+function botonArchivo(e, P, dp) {
+  const R = regsConImagen(e, P.per), pend = R.filter((x) => !x.d.sopArch).length;
+  if (dp.archivo && !pend) return `<span class="pill ok">Imágenes archivadas en ${esc(dp.archivo)}</span>`;
+  return pend ? `<button class="btn ama" data-a="archivar" data-pk="${P.pk}">Descargar y archivar ${pend} imágenes</button>` : (R.length ? '' : '<span class="mini">Este período no tiene imágenes guardadas.</span>');
+}
+const nombreArchivo = (t) => String(t || '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'soporte';
+ACC.archivar = async (d) => {
+  const e = emp(), P = periodosActuales().find((x) => x.pk === d.pk), dp = docPeriodo(e, P);
+  if (!esAdmin() || !dp.cerrado) return toast('Solo se archiva un período cerrado, y solo la administradora.');
+  const regs = regsConImagen(e, P.per).filter((x) => !x.d.sopArch);
+  try { await cargarScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'); } catch (x) { return toast(x.message, 5000); }
+  const base = nombreArchivo(e.nombre) + ' ' + P.per, zip = new JSZip(), carpeta = zip.folder(base), indice = [['Tipo', 'Fecha', 'Documento', 'Archivo']];
+  let n = 0; const usados = new Set(), listos = [];
+  for (const { col, d: r } of regs) {
+    toast(`Preparando imágenes… ${++n} de ${regs.length}`, 60000);
+    const s = await Store.soporte(r.sop); const imgs = s ? (s.imgs || [s.img]).filter(Boolean) : []; if (!imgs.length) continue;
+    let nom = `${col}/${nombreArchivo((r.fecha || '') + ' ' + (r.num || r.numero || r.ref || r.nombre || r.id))}`; while (usados.has(nom)) nom += '_'; usados.add(nom);
+    imgs.forEach((img, i) => { const ext = /^data:image\/png/.test(img) ? '.png' : /^data:application\/pdf/.test(img) ? '.pdf' : '.jpg', f = nom + (imgs.length > 1 ? ` pag ${i + 1}` : '') + ext;
+      carpeta.file(f, img.split(',')[1], { base64: true }); indice.push([col, r.fecha || '', r.num || r.numero || r.ref || '', f]); });
+    listos.push({ col, r, ids: [r.sop, ...(s.partes || [])] });
+  }
+  const datos = {}; COLS_PER.forEach((col) => { datos[col] = lista(S[col]).filter((x) => x.emp === e.id && x.per === P.per); });
+  carpeta.file('datos del mes.json', JSON.stringify({ empresa: e.nombre, periodo: P.per, cierre: dp, ...datos }, null, 1));
+  carpeta.file('indice.csv', '\ufeff' + indice.map((f) => f.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(';')).join('\r\n'));
+  const blob = await zip.generateAsync({ type: 'blob' }), nomZip = base + '.zip';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nomZip; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast(`Se descargó ${nomZip} (${(blob.size / 1048576).toFixed(1)} MB).`, 5000);
+  confirmar('Liberar espacio en la nube', `Revise que el archivo ${nomZip} se descargó y ábralo para comprobar que las imágenes se ven. Guárdelo en su computadora o en Google Drive. Al confirmar, se borran del sistema las imágenes de ${listos.length} documentos de ${P.nombre}; los datos (montos, fechas, números) se quedan. Esto no se puede deshacer.`, 'Ya lo guardé: borrar las imágenes', async () => {
+    for (const { col, r, ids } of listos) { await Store.put(col, { ...r, sopArch: nomZip }, true); for (const id of ids) await Store.del('soportes', id); }
+    await Store.put('periodos', { ...docPeriodo(e, P), archivo: nomZip, fechaArchivo: hoyISO() }, true); pintar(); toast('Imágenes archivadas. El espacio quedó libre.', 5000);
+  });
+};
 ACC.sigMes = () => { ST.per = addMes(ST.per, 1); ST.vista = 'inicio'; pintar(); };
 ACC.copiarAnalisis = async () => { try { await navigator.clipboard.writeText(analisisEscrito(S, emp(), ST.per).join('\n\n')); toast('Análisis copiado.'); } catch { toast('No se pudo copiar; selecciónelo con el ratón.'); } };
 VISTAS.cierre = (e) => {
@@ -1424,7 +1459,7 @@ VISTAS.cierre = (e) => {
       <div class="kpis"><div class="kpi"><small>Débito fiscal</small><b>Bs ${bs(r.debito)}</b></div><div class="kpi"><small>Crédito + excedente anterior</small><b>Bs ${bs(r.credito + r.excAnt)}</b></div><div class="kpi dest"><small>${r.pagar > 0 ? 'IVA a pagar' : 'Excedente al siguiente'}</small><b>Bs ${bs(r.pagar > 0 ? r.pagar : r.excSig)}</b></div><div class="kpi"><small>Retenciones por descontar</small><b>Bs ${bs(r.retSig)}</b><span>pasan al siguiente</span></div></div>
       ${!dp.cerrado && !(cp && cp.cerrado) && r.apertura.origen === 'estimado' ? `<div class="aviso pv">El período anterior (${esc(prev.nombre)}) no está cerrado: conviene cerrarlo primero para que el excedente sea definitivo.</div>` : ''}
       <p style="margin:0 0 8px"><b>Declaración:</b> ${estadoDecl(e, P)}</p><p style="margin:0 0 10px"><b>Pago del IVA:</b> ${estadoPago(e, P, 'pagoIVA', 'Pago del IVA', r.pagar)}</p>
-      ${esAdmin() ? (dp.cerrado ? `<button class="btn sec" data-a="reabrir" data-pk="${P.pk}">Reabrir período</button> <button class="btn" data-a="sigMes">Ir al mes siguiente</button>` : `<button class="btn ama" data-a="cerrarPer" data-pk="${P.pk}">Cerrar ${esc(P.nombre)}</button>`) : '<span class="mini">Solo el administrador puede cerrar o reabrir períodos.</span>'}</div>`; }).join('');
+      ${esAdmin() ? (dp.cerrado ? `<button class="btn sec" data-a="reabrir" data-pk="${P.pk}">Reabrir período</button> <button class="btn" data-a="sigMes">Ir al mes siguiente</button> ${botonArchivo(e, P, dp)}` : `<button class="btn ama" data-a="cerrarPer" data-pk="${P.pk}">Cerrar ${esc(P.nombre)}</button>`) : '<span class="mini">Solo el administrador puede cerrar o reabrir períodos.</span>'}</div>`; }).join('');
   return tituloVista('Cierre y análisis', `${e.nombre} · ${nombreMes(ST.per)}`, `<button class="btn sec" data-a="ir" data-v="libros">Ver libros</button>`) + tarjetas
     + `<div class="card"><h3>Análisis escrito del mes <button class="btn sec ch noimp" data-a="copiarAnalisis" style="float:right">Copiar</button></h3><div class="parr">${analisisEscrito(S, e, ST.per).map((p) => `<p>${esc(p)}</p>`).join('')}</div></div>
     <div class="card"><h3>Alertas pendientes</h3>${pintaAlertas(alertas(S, e, ST.per))}</div>`;
