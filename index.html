@@ -761,7 +761,7 @@ if (typeof module !== "undefined") module.exports = { leerDocCompra, puntajeFact
 // Al subir el sistema a internet se pega aquí la configuración de Firebase. Con null funciona en MODO DE PRUEBA (datos solo en este navegador).
 const FB_CONFIG = {"apiKey": "AIzaSyBwQlWtk23peLfFouSLxJV4HNsZOdhJGk4", "authDomain": "control-fiscal-fermil-8cf33.firebaseapp.com", "projectId": "control-fiscal-fermil-8cf33", "storageBucket": "control-fiscal-fermil-8cf33.firebasestorage.app", "messagingSenderId": "966112462370", "appId": "1:966112462370:web:8127372660dd828270ec7b"};
 const ADMINS = ['administracionfermil@gmail.com'];
-const VERSION = '2.0';
+const VERSION = '2.1';
 
 const S = { empresas: new Map(), ventas: new Map(), compras: new Map(), ret: new Map(), banco: new Map(), periodos: new Map(), config: new Map() };
 const COLS_PER = ['ventas', 'compras', 'ret', 'banco'];
@@ -960,7 +960,7 @@ function pintar() {
   const sc = window.scrollY; const nAl = alertas(S, e, ST.per).filter((a) => a.sev === 'alta').length;
   const nav = NAV.filter(([k]) => k !== 'config' || esAdmin()).map(([k, l]) => (k === 'sep' ? `<div class="sep">${l}</div>` : `<button data-a="ir" data-v="${k}" class="${ST.vista === k ? 'on' : ''}" ${ST.vista === k ? 'aria-current="page"' : ''}>${l}${k === 'inicio' && nAl ? `<span class="n" title="Alertas importantes">${nAl}</span>` : ''}</button>`)).join('');
   $('#raiz').innerHTML = `<div class="app"><aside class="side" id="side"><div class="logo"><img src="${IMG_ISO}" alt=""><b>GRUPO FERMIL</b><small>Control fiscal</small></div><nav class="nav" aria-label="Secciones">${nav}</nav>
-    <div class="pie"><div class="u" title="${esc(ST.user)}">${esc(ST.nombre)} · ${esAdmin() ? 'Administrador' : 'Operador'}</div><button class="btn salir" data-a="salir">Salir del sistema</button></div></aside>
+    <div class="pie"><div class="u" title="${esc(ST.user)}">${esc(ST.nombre)} · ${esAdmin() ? 'Administrador' : 'Operador'}</div><div class="u" style="opacity:.75">Versión ${esc(VERSION)}</div><button class="btn salir" data-a="salir">Salir del sistema</button></div></aside>
     <div><div class="top"><button class="btn sec menu" data-a="menu" aria-label="Abrir menú">Menú</button>
       <div><label for="selEmp">Empresa</label><select id="selEmp">${empresas().map((x) => `<option value="${x.id}" ${x.id === e.id ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></div>
       <div><label for="selPer">Mes</label><input type="month" id="selPer" value="${ST.per}"></div>
